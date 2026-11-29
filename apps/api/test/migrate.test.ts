@@ -56,7 +56,7 @@ describe('actualización de una base en producción', () => {
       const doc = { habits: [{ label: 'Leer' }], courses };
       await legacy.exec(`INSERT INTO "Blob" ("userId","data") VALUES ('u1', $1::jsonb)`, [JSON.stringify(doc)]);
 
-      expect(await migrate(legacy)).toEqual(['001_base', '002_pillars', '003_sessions_devices', '004_web_push', '005_payments', '006_couple_avatar', '007_courses_table']);
+      expect(await migrate(legacy)).toEqual(['001_base', '002_pillars', '003_sessions_devices', '004_web_push', '005_payments', '006_couple_avatar', '007_courses_table', '008_couple_created_by_idx']);
 
       const user = await legacy.row<{ email: string; data: unknown }>('SELECT u."email", b."data" FROM "User" u JOIN "Blob" b ON b."userId" = u."id" WHERE u."id" = \'u1\'');
       expect(user?.email).toBe('ana@example.com');

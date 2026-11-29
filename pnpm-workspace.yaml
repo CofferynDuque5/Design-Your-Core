@@ -7,3 +7,8 @@ onlyBuiltDependencies:
   - "@prisma/engines"
   - "esbuild"
   - "prisma"
+
+# Parches de seguridad de dependencias indirectas (auditoría 2026-11-28):
+# body-parser < 1.20.9 permite tumbar la API con un cuerpo comprimido malformado.
+overrides:
+  "body-parser@<1.20.9": "1.20.9"

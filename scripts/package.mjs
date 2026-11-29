@@ -15,6 +15,7 @@
 // .htaccess que conecta el dominio de la API con la app Node (CloudLinux Passenger).
 // Ningún secreto entra en los paquetes: core-config.env se rellena en el servidor.
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -40,6 +41,17 @@ const LEGACY_ORIGINS = [...new Set([LEGACY_APP_URL, 'https://desingyourcore.nvco
 const host = (u) => new URL(u).host;
 // El index.html que LiteSpeed entrega sin pasar por Node también lleva la protección
 // contra clickjacking (cuando responde Node, la pone Express).
+// La CSP es la misma que pone Express (apps/api/src/routes/web.ts, webCsp): solo
+// JavaScript propio, el script del tema por su huella y el reproductor de YouTube.
+const webCsp = (html) =>
+  [
+    `script-src 'self' ${[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ')} https://www.youtube.com https://s.ytimg.com`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+// Pone la CSP completa en un .htaccess ya copiado (la de la carpeta fuente solo trae frame-ancestors).
+const withCsp = (htaccess, html) => htaccess.replace(/Content-Security-Policy "[^"]*"/g, `Content-Security-Policy "${webCsp(html)}"`);
 const FRAME_HEADERS = `
 <IfModule mod_headers.c>
   <FilesMatch "\\.html$">
@@ -96,6 +108,10 @@ run(`pnpm --filter @dyc/web exec vite build --outDir "${sameOriginWeb}" --emptyO
 rmSync(join(sameOriginWeb, '.htaccess'));
 cpSync(sameOriginWeb, join(apiDir, 'public'), { recursive: true });
 cpSync(sameOriginWeb, docroot, { recursive: true });
+{
+  const ht = join(docroot, '.htaccess');
+  writeFileSync(ht, withCsp(readFileSync(ht, 'utf8'), readFileSync(join(sameOriginWeb, 'index.html'), 'utf8')));
+}
 const config = readFileSync(join(apiDir, 'core-config.env.example'), 'utf8')
   .replace(/^CLIENT_ORIGIN=.*$/m, `CLIENT_ORIGIN=${[...new Set([APP_URL, ...LEGACY_ORIGINS])].join(',')}`)
   .replace(/^PUBLIC_URL=.*$/m, `PUBLIC_URL=${API_URL}`);
@@ -137,6 +153,7 @@ zip('api', join(STAGE, 'api'));
 const webDir = join(STAGE, 'web');
 cpSync(join(ROOT, 'apps/web/dist'), webDir, { recursive: true });
 if (!existsSync(join(webDir, '.htaccess'))) throw new Error('Falta .htaccess en la web');
+writeFileSync(join(webDir, '.htaccess'), withCsp(readFileSync(join(webDir, '.htaccess'), 'utf8'), readFileSync(join(webDir, 'index.html'), 'utf8')));
 zip('web', webDir);
 
 // 4. Sitio de marca: se extrae en la carpeta raíz de ${SITE_URL}.

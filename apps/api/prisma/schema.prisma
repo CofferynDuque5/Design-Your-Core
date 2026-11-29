@@ -313,4 +313,5 @@ model CoupleItem {
   updatedAt DateTime @default(now()) @db.Timestamp(3)
 
   @@index([pairKey, kind])
+  @@index([createdBy])
 }

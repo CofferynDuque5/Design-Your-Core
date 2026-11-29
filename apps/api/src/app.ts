@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors, { type CorsOptions } from 'cors';
 import express, { type ErrorRequestHandler, type Request } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -39,6 +40,9 @@ export function createApp({ db, config, mailer, limits = { general: 5000, strict
   const app = express();
   app.set('trust proxy', 1);
   app.use(helmet());
+  // Comprime las respuestas (JSON de sincronización, la web): el documento de una
+  // cuenta con miles de cursos pasa de varios MB a una fracción.
+  app.use(compression({ threshold: 1024 }));
 
   const corsOrigin: CorsOptions['origin'] = (origin, cb) => {
     // Sin Origin (apps nativas, curl, same-origin) → permitido.
@@ -138,6 +142,10 @@ export function createApp({ db, config, mailer, limits = { general: 5000, strict
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     console.error('[core-cloud] error:', err instanceof Error ? err.message : err);
     if (res.headersSent) return;
+    // Errores del cuerpo de la petición (JSON roto o demasiado grande): son del cliente, no 500.
+    const type = (err as { type?: string } | null)?.type;
+    if (type === 'entity.too.large') return void res.status(413).json({ error: 'Lo que intentas guardar es demasiado grande (máximo 8 MB por envío).' });
+    if (type === 'entity.parse.failed' || type === 'encoding.unsupported' || type === 'charset.unsupported') return void res.status(400).json({ error: 'La petición no es un JSON válido.' });
     const dbProblem = databaseProblem(err);
     if (dbProblem) return void res.status(503).json({ error: `El servidor no puede usar la base de datos. ${dbProblem}` });
     res.status(500).json({ error: 'Error interno del servidor' });

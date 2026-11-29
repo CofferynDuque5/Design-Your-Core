@@ -54,13 +54,29 @@ describe('duración de un curso con su enlace', () => {
 
 describe('solo direcciones públicas', () => {
   it('rechaza la red local y el propio servidor', () => {
-    for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.20.0.1', '169.254.169.254', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '100.64.0.1']) expect(isPublicAddress(ip), ip).toBe(false);
-    for (const ip of ['8.8.8.8', '142.250.72.14', '2607:f8b0:4005:80b::200e']) expect(isPublicAddress(ip), ip).toBe(true);
+    for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.20.0.1', '169.254.169.254', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '100.64.0.1',
+      // Otras formas de escribir 127.0.0.1 / 10.0.0.1 en IPv6 (auditoría 2026-11-28: antes pasaban).
+      '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '::ffff:a00:1', '::7f00:1', '::127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::1', 'FE80::1', 'ff02::1', '::']) expect(isPublicAddress(ip), ip).toBe(false);
+    for (const ip of ['8.8.8.8', '142.250.72.14', '2607:f8b0:4005:80b::200e', '::ffff:8.8.8.8', '64:ff9b::808:808']) expect(isPublicAddress(ip), ip).toBe(true);
   });
 
   it('no descarga nada de la red local aunque el nombre lo esconda', async () => {
     await expect(fetchPublicPage('http://127.0.0.1:1/x')).rejects.toThrow(/no permitida/);
     await expect(fetchPublicPage('http://localhost:1/x')).rejects.toThrow(/no permitida/);
     await expect(fetchPublicPage('file:///etc/passwd')).rejects.toThrow(/http/);
+  });
+
+  it('no llega al propio servidor con un enlace IPv6 disfrazado (SSRF)', async () => {
+    const { createServer } = await import('node:http');
+    const server = createServer((_q, s) => s.end('secreto interno'));
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const port = (server.address() as { port: number }).port;
+    try {
+      for (const host of ['[::ffff:7f00:1]', '[::ffff:127.0.0.1]', '[0:0:0:0:0:ffff:7f00:1]']) {
+        await expect(fetchPublicPage(`http://${host}:${port}/`), host).rejects.toThrow(/no permitida/);
+      }
+    } finally {
+      server.close();
+    }
   });
 });

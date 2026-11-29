@@ -1,5 +1,26 @@
 import express, { type Router } from 'express';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+/**
+ * CSP de la app web. Solo se ejecuta JavaScript propio, el script en línea del tema
+ * (por su huella sha256) y el reproductor de YouTube de Cursos. Así, si alguna vez se
+ * colara HTML ajeno en la página, no podría ejecutar código ni leer la sesión.
+ * Estilos, imágenes y conexiones quedan libres: no aportan riesgo de ejecución y
+ * restringirlos podría romper fotos, adjuntos o la API en otro dominio.
+ */
+export function webCsp(indexHtml: string): string {
+  const hashes = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    (m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`,
+  );
+  return [
+    `script-src 'self' ${hashes.join(' ')} https://www.youtube.com https://s.ytimg.com`.replace(/\s+/g, ' '),
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+}
 
 // App web en el mismo dominio que la API (paquete de cPanel): la carpeta public/ trae
 // la web compilada. Los archivos se sirven tal cual y cualquier otra ruta que pida HTML
@@ -10,11 +31,12 @@ const HASHED = /[\\/]assets[\\/]/;
 
 export function webRoutes(root: string): Router {
   const r = express.Router();
-  // La web tiene un script en línea (tema antes de pintar) que la CSP por defecto de
-  // helmet bloquearía. Se deja solo frame-ancestors: nadie puede cargar la app dentro
-  // de otra página (clickjacking). X-Frame-Options: SAMEORIGIN ya lo pone helmet.
+  // La CSP por defecto de helmet bloquearía el script en línea del tema: se usa una
+  // propia que lo permite por su huella. frame-ancestors evita el clickjacking.
+  const index = join(root, 'index.html');
+  const csp = existsSync(index) ? webCsp(readFileSync(index, 'utf8')) : "frame-ancestors 'self'";
   r.use((_req, res, next) => {
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('Content-Security-Policy', csp);
     next();
   });
   r.use(
