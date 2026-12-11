@@ -112,6 +112,7 @@ export type ToolId =
   | 'boveda'
   | 'asistente'
   | 'finanzas'
+  | 'compras'
   | 'metas'
   | 'mascotas'
   | 'pareja'
@@ -298,6 +299,15 @@ export const TOOL_CATALOG: ToolInfo[] = [
     description: 'Ingresos, gastos por categoría y presupuesto del mes',
     count: (d) => legacyList(d, 'transactions').length,
     unit: ['movimiento', 'movimientos'],
+  },
+  {
+    id: 'compras',
+    path: '/compras',
+    label: 'Compras',
+    group: 'personal',
+    description: 'Lo que quieres comprar y un plan para ahorrar sin tocar tu fondo de emergencia',
+    count: (d) => legacyList(d, 'wishes').filter((w) => !w.bought).length,
+    unit: ['por comprar', 'por comprar'],
   },
   {
     id: 'metas',

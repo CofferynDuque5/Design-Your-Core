@@ -2,6 +2,8 @@ import { BarChart3, CheckSquare, ChevronDown, Flag, LayoutGrid, Sun, User } from
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigationType } from 'react-router';
 import { useUnsavedGuard } from '../app/legacy';
+import { pendingFilter } from '../app/offline';
+import { useMutationState } from '@tanstack/react-query';
 import { useSession } from '../app/session';
 import { TOOL_GROUPS, TOOLS, type ToolGroup } from '../app/tools';
 import { Logo } from './Logo';
@@ -17,6 +19,20 @@ const NAV = [
   { to: '/habitos', label: 'Hábitos', icon: CheckSquare },
   { to: '/perfil', label: 'Perfil', icon: User },
 ];
+
+/** Sin conexión: se trabaja con lo guardado y los cambios esperan en cola hasta volver a tener internet. */
+function OfflineBanner({ online }: { online: boolean }) {
+  const pending = useMutationState({ filters: pendingFilter }).length;
+  if (online && !pending) return null;
+  const changes = pending === 1 ? '1 cambio' : `${pending} cambios`;
+  return (
+    <div className="alert alert--warning offline-banner" role="status">
+      {online
+        ? `Enviando ${changes} que hiciste sin conexión…`
+        : `Estás sin conexión. Puedes seguir usando todas las secciones con lo que tienes guardado${pending ? `; ${changes} se enviarán` : ' y lo que cambies se enviará'} cuando vuelva internet.`}
+    </div>
+  );
+}
 
 function useOnline() {
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -148,11 +164,7 @@ export function AppShell() {
         </nav>
       </aside>
       <main id="main" className="main" tabIndex={-1}>
-        {!online && (
-          <div className="alert alert--warning offline-banner" role="status">
-            Estás sin conexión. Verás lo último que se cargó; los cambios se podrán guardar cuando vuelvas a tener internet.
-          </div>
-        )}
+        <OfflineBanner online={online} />
         {/* Las herramientas se descargan al abrirlas: mientras llega su código, un aviso discreto. */}
         {/* Si una sección no se puede abrir, el menú sigue a la vista (antes la app quedaba en blanco). */}
         <PageErrorBoundary resetKey={location.pathname}>

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api } from '../app/api';
+import { sendOutbox, type OutboxJob } from '../app/offline';
 import { keys, useHabits, useRefresh } from '../app/queries';
 import { useToast } from '../app/toast';
 import { PageHeader } from '../components/AppShell';
@@ -92,7 +93,10 @@ function HabitRow({ h, today, onEdit }: { h: Habit; today: Day; onEdit: () => vo
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).filter((d) => d >= h.startsOn);
 
   const log = useMutation({
-    mutationFn: ({ date, done }: { date: Day; done: boolean }) => api.habits.log(h.id, date, done),
+    // Sin conexión queda en cola (guardada) y se envía al volver: app/offline.ts.
+    mutationKey: ['outbox', 'habit'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: Extract<OutboxJob, { kind: 'habit' }>) => sendOutbox(job),
     onMutate: ({ date, done }) => {
       // Se marca al instante; si falla, se recarga la lista real.
       qc.setQueriesData<{ today: Day; habits: Habit[] }>({ queryKey: ['habits'] }, (d) =>
@@ -147,7 +151,7 @@ function HabitRow({ h, today, onEdit }: { h: Habit; today: Day; onEdit: () => vo
                 className={`week-dot${done ? ' week-dot--done' : ''}${scheduled ? '' : ' week-dot--off'}${d === today ? ' week-dot--today' : ''}`}
                 aria-pressed={done}
                 aria-label={`${d === today ? 'Hoy' : shortDay(d)}${scheduled ? '' : ' (no tocaba)'}`}
-                onClick={() => log.mutate({ date: d, done: !done })}
+                onClick={() => log.mutate({ kind: 'habit', id: h.id, date: d, done: !done })}
               >
                 <span className="week-dot__day" aria-hidden="true">
                   {weekdayShort(d).slice(0, 1).toUpperCase()}

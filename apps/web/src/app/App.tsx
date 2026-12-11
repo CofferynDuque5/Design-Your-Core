@@ -1,5 +1,7 @@
 import { ApiError } from '@dyc/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
+import { OFFLINE_MAX_AGE, persistOptions, resumeQueued, setOfflineDefaults, watchNetwork } from './offline';
 import { lazy, useState, type ComponentType, type ReactNode } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { AppShell } from '../components/AppShell';
@@ -16,6 +18,8 @@ import { InstallBanner } from '../components/InstallBanner';
 import { SessionProvider, useSession } from './session';
 import { ToastProvider } from './toast';
 
+watchNetwork();
+
 // Cada herramienta se descarga al abrirla por primera vez: la pantalla Hoy, el
 // check-in y la entrada van en el paquete inicial; el resto, en trozos aparte.
 const page = <K extends string>(name: K, load: () => Promise<Record<K, ComponentType>>) => lazy(() => load().then((m) => ({ default: m[name] })));
@@ -29,6 +33,7 @@ const Ventures = page('Ventures', () => import('../pages/Ventures'));
 const Cycle = page('Cycle', () => import('../pages/Cycle'));
 const Exercise = page('Exercise', () => import('../pages/Exercise'));
 const Finance = page('Finance', () => import('../pages/Finance'));
+const Shopping = page('Shopping', () => import('../pages/Shopping'));
 const Goals = page('Goals', () => import('../pages/Goals'));
 const Journal = page('Journal', () => import('../pages/Journal'));
 const Pets = page('Pets', () => import('../pages/Pets'));
@@ -56,16 +61,20 @@ const Plans = page('Plans', () => import('../pages/Plans'));
 const AdminPayments = page('AdminPayments', () => import('../pages/AdminPayments'));
 
 export function makeQueryClient() {
-  return new QueryClient({
+  const qc = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
+        // Lo visto se guarda para abrir la app sin conexión (app/offline.ts).
+        gcTime: OFFLINE_MAX_AGE,
         // Los errores de la API (4xx) no mejoran reintentando; los de red, sí.
         retry: (n, err) => n < 2 && !(err instanceof ApiError && err.status >= 400 && err.status < 500),
         refetchOnWindowFocus: true,
       },
     },
   });
+  setOfflineDefaults(qc);
+  return qc;
 }
 
 function Splash() {
@@ -82,7 +91,8 @@ function RequireAuth({ children, onboarding = false }: { children: ReactNode; on
   const location = useLocation();
   const profile = useProfile();
   if (!token) return <Navigate to="/entrar" replace state={signedOut ? null : { from: location.pathname + location.search }} />;
-  if (loading || profile.isPending) return <Splash />;
+  // Sin conexión y sin copia guardada, el perfil queda en pausa: se entra igual y cada pantalla muestra su estado.
+  if (loading || (profile.isPending && profile.fetchStatus !== 'paused')) return <Splash />;
   if (profile.data && !profile.data.onboarded && !onboarding) return <Navigate to="/bienvenida" replace />;
   return <>{children}</>;
 }
@@ -128,6 +138,7 @@ export function AppRoutes() {
         <Route path="contenido" element={<Content />} />
         <Route path="ideas" element={<Ideas />} />
         <Route path="finanzas" element={<Finance />} />
+        <Route path="compras" element={<Shopping />} />
         <Route path="metas" element={<Goals />} />
         <Route path="mascotas" element={<Pets />} />
         <Route path="pareja" element={<Couple />} />
@@ -151,12 +162,17 @@ export function AppRoutes() {
 
 export function Providers({ children, client }: { children: ReactNode; client?: QueryClient }) {
   const [qc] = useState(() => client ?? makeQueryClient());
+  const inner = (
+    <SessionProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </SessionProvider>
+  );
+  // Las pruebas pasan su propia caché y la versión de prueba vive en memoria: sin copia guardada.
+  if (client || import.meta.env.VITE_DEMO) return <QueryClientProvider client={qc}>{inner}</QueryClientProvider>;
   return (
-    <QueryClientProvider client={qc}>
-      <SessionProvider>
-        <ToastProvider>{children}</ToastProvider>
-      </SessionProvider>
-    </QueryClientProvider>
+    <PersistQueryClientProvider client={qc} persistOptions={persistOptions} onSuccess={() => resumeQueued(qc)}>
+      {inner}
+    </PersistQueryClientProvider>
   );
 }
 

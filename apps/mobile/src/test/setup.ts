@@ -80,3 +80,6 @@ jest.mock('react-native-webview', () => {
   });
   return { WebView, __state: state, __send: (o: unknown) => state.props?.onMessage?.({ nativeEvent: { data: JSON.stringify(o) } }) };
 });
+
+// Estado de la red: con conexión.
+jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));

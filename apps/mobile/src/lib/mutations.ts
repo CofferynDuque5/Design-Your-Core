@@ -1,8 +1,11 @@
 import type { Dashboard } from '@dyc/api-client';
-import type { Day } from '@dyc/core';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../components/ui';
-import { api } from './api';
+import type { api } from './api';
+import { sendOutbox, type OutboxJob } from './offline';
+
+type HabitJob = Extract<OutboxJob, { kind: 'habit' }>;
+type ChallengeJob = Extract<OutboxJob, { kind: 'challenge' }>;
 import { useRefresh } from './queries';
 import { useToast } from './toast';
 
@@ -14,8 +17,11 @@ export function useToggleHabit() {
   const qc = useQueryClient();
   const refresh = useRefresh();
   const toast = useToast();
-  return useMutation({
-    mutationFn: ({ id, date, done }: { id: string; date: Day; done: boolean }) => api.habits.log(id, date, done),
+  const m = useMutation({
+    // Sin conexión queda en cola (guardada) y se envía al volver: lib/offline.ts.
+    mutationKey: ['outbox', 'habit'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: HabitJob) => sendOutbox(job),
     onMutate: async ({ id, date, done }) => {
       await qc.cancelQueries({ queryKey: ['insights', 'dashboard'] });
       const snapshot = qc.getQueriesData<Dashboard>({ queryKey: ['insights', 'dashboard'] });
@@ -30,17 +36,22 @@ export function useToggleHabit() {
     },
     onSettled: () => refresh('habits'),
   });
+  return { ...m, mutate: (v: Omit<HabitJob, 'kind'>) => m.mutate({ kind: 'habit', ...v }) };
 }
 
 export function useToggleChallenge() {
   const refresh = useRefresh();
   const toast = useToast();
-  return useMutation({
-    mutationFn: ({ id, date, done }: { id: string; date: Day; done: boolean }) => api.challenges.log(id, date, done),
+  const m = useMutation({
+    mutationKey: ['outbox', 'challenge'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: ChallengeJob) => sendOutbox(job) as ReturnType<typeof api.challenges.log>,
     onSuccess: (c) => {
       if (c.doneToday && c.doneDays === c.durationDays) toast(`¡Completaste «${c.title}»!`);
       return refresh('challenges');
     },
     onError: (e) => toast(errorMessage(e), { tone: 'error' }),
   });
+  // Sin conexión el cambio espera: la tarjeta no se queda bloqueada mientras tanto.
+  return { ...m, isPending: m.isPending && !m.isPaused, mutate: (v: Omit<ChallengeJob, 'kind'>) => m.mutate({ kind: 'challenge', ...v }) };
 }

@@ -2,6 +2,7 @@ import type { Session, User } from '@dyc/api-client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, tokenStore } from './api';
+import { clearOfflineCopy } from './offline';
 
 interface SessionValue {
   token: string | null;
@@ -33,12 +34,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Al salir (o si la API invalida el token) no queda nada de la persona anterior en caché.
   useEffect(() => {
-    if (!token) qc.clear();
+    if (!token) {
+      qc.clear();
+      void clearOfflineCopy();
+    }
   }, [token, qc]);
 
   const signIn = useCallback(
     (s: Session) => {
       qc.clear();
+      void clearOfflineCopy();
       setSignedOut(false);
       qc.setQueryData(['me', s.token], s.user);
       tokenStore.set(s.token);
@@ -59,7 +64,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<SessionValue>(
-    () => ({ token, user: me.data ?? null, loading: !!token && me.isPending, signIn, signOut, signedOut, replaceToken }),
+    () => ({ token, user: me.data ?? null, loading: !!token && me.isPending && me.fetchStatus !== 'paused', signIn, signOut, signedOut, replaceToken }),
     [token, me.data, me.isPending, signIn, signOut, signedOut, replaceToken],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

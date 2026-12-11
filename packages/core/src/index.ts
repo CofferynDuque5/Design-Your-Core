@@ -23,3 +23,4 @@ export * from './tools.js';
 export * from './vault.js';
 export * from './avatars.js';
 export * from './couple.js';
+export * from './shopping.js';

@@ -1314,7 +1314,7 @@ describe('Barra lateral', () => {
     const personal = within(nav).getByRole('button', { name: 'Vida personal' });
     expect(personal).toHaveAttribute('aria-expanded', 'true');
     expect(within(within(nav).getByRole('list', { name: 'Vida personal' })).getByRole('link', { name: 'Finanzas' })).toBeInTheDocument();
-    expect(within(nav).getAllByRole('link')).toHaveLength(25);
+    expect(within(nav).getAllByRole('link')).toHaveLength(26);
     await userEvent.click(personal);
     expect(personal).toHaveAttribute('aria-expanded', 'false');
     expect(within(nav).queryByRole('list', { name: 'Vida personal' })).not.toBeInTheDocument();
@@ -2252,5 +2252,67 @@ describe('Check-in con lo que ya registraste', () => {
     await waitFor(() => expect(checkInSyncs(api)[0]).toMatchObject({ body: { water: 6, gratitude: 'El café de la mañana' } }));
     // Nada cambió en Rutina ni en el Diario: no se reescriben.
     expect(writes(api)).toHaveLength(0);
+  });
+});
+
+describe('Compras', () => {
+  it('añade un producto con tienda y mapa, calcula el plan sin tocar la emergencia y registra lo ahorrado', async () => {
+    const api = withApi({}, (doc) => {
+      doc.wishes = [];
+      doc.transactions = [];
+    });
+    renderAt('/compras');
+    expect(await screen.findByText('Tu lista está vacía')).toBeInTheDocument();
+
+    // Plan: gana 1000, gasta 700 y deja 100 para emergencias → 200 al mes para comprar.
+    await userEvent.click(screen.getByRole('button', { name: 'Ajustar' }));
+    const plan = screen.getByRole('dialog', { name: 'Tu plan de ahorro' });
+    await userEvent.type(within(plan).getByLabelText('Cuánto ganas al mes'), '1000');
+    await userEvent.type(within(plan).getByLabelText('Cuánto gastas al mes'), '700');
+    await userEvent.type(within(plan).getByLabelText('Lo que debe sobrar para emergencias'), '100');
+    await userEvent.click(within(plan).getByRole('button', { name: 'Guardar plan' }));
+    expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: '/api/v2/modules/savings', body: { currency: 'USD', income: 1000, expenses: 700, emergency: 100 } });
+    expect(await screen.findByText('$200 al mes')).toBeInTheDocument();
+
+    await userEvent.click(screen.getAllByRole('button', { name: /Nuevo producto|Añadir producto/ })[0]);
+    const form = screen.getByRole('dialog', { name: 'Nuevo producto' });
+    await userEvent.type(within(form).getByLabelText('Qué quieres comprar'), 'Bicicleta');
+    await userEvent.type(within(form).getByLabelText('Precio'), '450');
+    await userEvent.click(within(form).getByRole('button', { name: 'Alta' }));
+    await userEvent.type(within(form).getByLabelText('Tienda'), 'Ciclo Aragua');
+    await userEvent.type(within(form).getByLabelText('Dirección'), 'Calle Páez 12, Maracay');
+    await userEvent.click(within(form).getByRole('button', { name: 'Añadir producto' }));
+    expect(writes(api).at(-1)).toMatchObject({ method: 'POST', path: '/api/v2/modules/wishes', body: { item: { name: 'Bicicleta', price: 450, currency: 'USD', priority: 'alta', store: 'Ciclo Aragua', saved: 0, bought: false } } });
+
+    const card = await screen.findByRole('article', { name: 'Bicicleta' });
+    expect(within(card).getByText('En 3 meses', { exact: false })).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: /Ver en el mapa/ })).toHaveAttribute('href', expect.stringContaining('google.com/maps/search/?api=1&query=Ciclo%20Aragua'));
+
+    await userEvent.click(within(card).getByRole('button', { name: /Ahorrar/ }));
+    const dep = screen.getByRole('dialog', { name: 'Ahorrar para «Bicicleta»' });
+    await userEvent.type(within(dep).getByLabelText(/Cuánto/), '250');
+    await userEvent.click(within(dep).getByRole('button', { name: 'Guardar' }));
+    expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: expect.stringMatching(/^\/api\/v2\/modules\/wishes\//), body: { saved: 250 } });
+    expect(await within(card).findByText('En 1 mes', { exact: false })).toBeInTheDocument();
+
+    await userEvent.click(within(card).getByRole('button', { name: /Lo compré/ }));
+    expect(writes(api).at(-1)).toMatchObject({ body: { bought: true, saved: 450 } });
+    expect(await screen.findByText('Ya compraste todo lo de tu lista')).toBeInTheDocument();
+  });
+
+  it('pide la tasa de cambio para productos en otra moneda', async () => {
+    withApi({}, (doc) => {
+      doc.wishes = [{ id: 'w1', name: 'Laptop', price: 36500, currency: 'VES', photo: '', link: '', store: '', address: '', mapUrl: '', priority: 'media', saved: 0, bought: false, note: '' }];
+      (doc as Record<string, unknown>).savings = { currency: 'USD', income: 800, expenses: 500, emergency: 100, rates: {} };
+    });
+    renderAt('/compras');
+    const card = await screen.findByRole('article', { name: 'Laptop' });
+    expect(within(card).getByText('Falta la tasa de cambio')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ajustar' }));
+    const plan = screen.getByRole('dialog', { name: 'Tu plan de ahorro' });
+    await userEvent.type(within(plan).getByLabelText('Cuántos VES son 1 USD'), '365');
+    await userEvent.click(within(plan).getByRole('button', { name: 'Guardar plan' }));
+    // 36.500 Bs / 365 = $100; con $200 libres al mes, en 1 mes.
+    expect(await within(card).findByText('En 1 mes', { exact: false })).toBeInTheDocument();
   });
 });

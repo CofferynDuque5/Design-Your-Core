@@ -55,6 +55,7 @@ export const SUGGEST_SECTIONS: Partial<Record<ToolId, SectionInfo>> = {
   emprendimientos: { keys: ['ventures', 'ventureItems'], focus: 'siguientes pasos de cada emprendimiento: notas con plan, tareas, enlaces útiles y mejor descripción' },
   notas: { keys: ['notes'], focus: 'organizar las notas (títulos, materia, etiquetas) y proponer notas de resumen' },
   finanzas: { keys: ['goals', 'transactions'], read: [], focus: 'metas de ahorro realistas según sus ingresos y gastos, y corregir categorías mal puestas. No inventes movimientos de dinero' },
+  compras: { keys: ['wishes'], read: ['transactions'], focus: 'ordenar la lista de compras por prioridad, aclarar nombres y tiendas, y bajar la prioridad de lo que no es necesario. No inventes precios ni montos ahorrados' },
   metas: { keys: ['goals'], focus: 'metas más concretas y medibles, con unidad y fecha límite' },
   mascotas: { keys: ['pets', 'petCares'], focus: 'cuidados que faltan para cada mascota (comida, paseo, vacunas) con hora y días' },
   ejercicio: { keys: ['routines', 'goals'], read: ['workouts'], focus: 'recordatorios de entreno en la rutina y metas de ejercicio según su historial. No inventes entrenos hechos' },
@@ -89,6 +90,7 @@ const KEY_NOUN: Partial<Record<LegacyKey, string>> = {
   transactions: 'Movimiento',
   goals: 'Meta',
   pets: 'Mascota',
+  wishes: 'Producto',
   petCares: 'Cuidado',
   routines: 'Rutina',
   meals: 'Comida',
@@ -101,6 +103,7 @@ const FIELD_LABEL: Record<string, string> = {
   platform: 'Plataforma', notes: 'Notas', script: 'Guion', due: 'Para', amount: 'Monto', type: 'Tipo', note: 'Nota', target: 'Objetivo', current: 'Llevas',
   unit: 'Unidad', species: 'Especie', days: 'Días', date: 'Fecha', minutes: 'Minutos', plan: 'Plan', url: 'Enlace', topic: 'Tema', description: 'Descripción',
   project: 'Proyecto', email: 'Correo', mailUrl: 'Enlace del correo', todos: 'Lista por terminar', color: 'Color', enabled: 'Activo', sound: 'Sonido', icon: 'Icono', dateKey: 'Fecha', lang: 'Lenguaje',
+  price: 'Precio', currency: 'Moneda', store: 'Tienda', address: 'Dirección', priority: 'Prioridad', saved: 'Ahorrado', bought: 'Comprado', link: 'Enlace', mapUrl: 'Mapa',
 };
 
 /** Pistas para los campos que no se entienden solo por el tipo. */

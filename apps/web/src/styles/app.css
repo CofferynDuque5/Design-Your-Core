@@ -8347,3 +8347,172 @@
     row-gap: var(--space-2);
   }
 }
+
+@layer dyc.app {
+  /* ---------- Compras: lista de deseos y plan de ahorro ---------- */
+
+  .warning-text {
+    color: var(--color-warning);
+  }
+
+  @media (min-width: 640px) {
+    .wish-grid {
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    }
+  }
+
+  .wish-card {
+    gap: var(--space-3);
+  }
+
+  .wish-photo {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 4 / 3;
+    margin: calc(var(--space-5) * -1) calc(var(--space-5) * -1) 0 calc((var(--space-5) + 4px) * -1);
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--color-primary) 16%, transparent), transparent 60%),
+      var(--color-surface-sunken);
+    color: color-mix(in srgb, var(--color-primary) 70%, var(--color-ink-muted));
+  }
+
+  .wish-photo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .wish-photo--form {
+    width: 120px;
+    flex: none;
+    margin: 0;
+    border-radius: var(--radius-md, 12px);
+    border: 1px solid var(--color-line);
+  }
+
+  .wish-card__title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .wish-card__title .tool-card__title {
+    overflow-wrap: anywhere;
+  }
+
+  .wish-card__price {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .wish-card__price strong {
+    font-size: var(--text-lead, 1.125rem);
+    color: var(--color-primary);
+  }
+
+  .wish-priority--alta {
+    background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+    color: var(--color-primary);
+  }
+
+  .wish-priority--baja {
+    opacity: 0.75;
+  }
+
+  .wish-card__eta {
+    margin: 0;
+    font-weight: var(--weight-semibold);
+  }
+
+  .wish-card__store {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--color-ink-muted);
+  }
+
+  .wish-card__store svg {
+    flex: none;
+    margin-top: 2px;
+    color: var(--color-primary);
+  }
+
+  .wish-card__actions {
+    gap: var(--space-2);
+    margin-top: auto;
+  }
+
+  .wish-plan .list-count {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .wish-plan__rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+  }
+
+  .wish-plan__rows > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .wish-plan__rows dt {
+    font-weight: var(--weight-medium, 500);
+  }
+
+  .wish-plan__rows dd {
+    margin: 0;
+    text-align: right;
+  }
+
+  .wish-plan__rows > div > span {
+    grid-column: 1 / -1;
+  }
+
+  .wish-plan__total {
+    border-bottom: 0 !important;
+  }
+
+  .wish-plan__total dt,
+  .wish-plan__total dd {
+    font-size: var(--text-lead, 1.125rem);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* En el teléfono el plan va antes que la lista: es lo que dice cuánto apartar. */
+  @media (max-width: 959px) {
+    .wish-layout > .wish-plan {
+      order: -1;
+    }
+  }
+
+  .wish-bought {
+    min-height: 0;
+  }
+
+  .wish-bought:not([open]) {
+    padding-block: var(--space-4);
+  }
+
+  .wish-bought summary {
+    cursor: pointer;
+    font-weight: var(--weight-semibold);
+  }
+
+  .wish-form__store {
+    margin: 0;
+    padding: var(--space-4);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md, 12px);
+  }
+}

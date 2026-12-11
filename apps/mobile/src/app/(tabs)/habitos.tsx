@@ -10,6 +10,7 @@ import { Sheet } from '../../components/Sheet';
 import { SearchBar, Toggle } from '../../components/tools';
 import { Button, Card, Chip, EmptyState, ErrorState, errorMessage, Field, Loading, PageHeader, Screen, T, fonts } from '../../components/ui';
 import { api } from '../../lib/api';
+import { sendOutbox, type OutboxJob } from '../../lib/offline';
 import { keys, useHabits, useRefresh } from '../../lib/queries';
 import { useTheme } from '../../lib/theme';
 import { useToast } from '../../lib/toast';
@@ -87,7 +88,10 @@ function HabitCard({ h, today, onEdit }: { h: Habit; today: Day; onEdit: () => v
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).filter((d) => d >= h.startsOn);
 
   const log = useMutation({
-    mutationFn: ({ date, done }: { date: Day; done: boolean }) => api.habits.log(h.id, date, done),
+    // Sin conexión queda en cola (guardada) y se envía al volver: lib/offline.ts.
+    mutationKey: ['outbox', 'habit'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: Extract<OutboxJob, { kind: 'habit' }>) => sendOutbox(job),
     onMutate: ({ date, done }) => {
       // Se marca al instante; si falla, se recarga la lista real.
       qc.setQueriesData<{ today: Day; habits: Habit[] }>({ queryKey: ['habits'] }, (d) =>
@@ -139,7 +143,7 @@ function HabitCard({ h, today, onEdit }: { h: Habit; today: Day; onEdit: () => v
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: done }}
                 accessibilityLabel={`${d === today ? 'Hoy' : shortDay(d)}${scheduled ? '' : ' (no tocaba)'}`}
-                onPress={() => log.mutate({ date: d, done: !done })}
+                onPress={() => log.mutate({ kind: 'habit', id: h.id, date: d, done: !done })}
                 style={{ width: `${100 / 7}%`, alignItems: 'center', gap: 4, minHeight: touchTarget + 8, opacity: scheduled ? 1 : 0.55 }}
               >
                 <T v="small" tint={d === today ? 'ink' : 'subtle'} style={d === today && { fontFamily: fonts.semibold }}>

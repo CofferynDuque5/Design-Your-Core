@@ -24,7 +24,7 @@ import {
 } from '@dyc/core';
 import { Award, Crosshair, Flame, Lock, Quote, Timer } from 'lucide-react-native';
 import { space } from '@dyc/tokens';
-import { useMutation } from '@tanstack/react-query';
+import { onlineManager, useMutation } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -33,6 +33,7 @@ import { pillarShort } from '../../components/pillar';
 import { ScoreRing } from '../../components/score';
 import { Button, Card, EmptyState, ErrorState, errorMessage, fonts, Loading, PageHeader, Scale, Screen, SectionHeader, T } from '../../components/ui';
 import { api, useAuth } from '../../lib/api';
+import { sendOutbox, type OutboxJob } from '../../lib/offline';
 import { useLegacyData, useLegacyList } from '../../lib/legacy';
 import { useToggleChallenge, useToggleHabit } from '../../lib/mutations';
 import { useDashboard, useRefresh } from '../../lib/queries';
@@ -379,9 +380,14 @@ function CheckInCard({ today, checkIn }: { today: string; checkIn: CheckIn | nul
   const [mood, setMood] = useState<number | null>(null);
   const [energy, setEnergy] = useState<number | null>(null);
   const save = useMutation({
-    mutationFn: () => api.checkIns.save(today, { ...(mood ? { mood } : {}), ...(energy ? { energy } : {}) }),
-    onSuccess: () => {
-      toast('Check-in guardado.');
+    mutationKey: ['outbox', 'checkin'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: Extract<OutboxJob, { kind: 'checkin' }>) => sendOutbox(job),
+    onMutate: () => {
+      if (!onlineManager.isOnline()) toast('Check-in guardado en el teléfono. Se enviará al volver la conexión.');
+    },
+    onSuccess: (_r, job) => {
+      if (!job.offline) toast('Check-in guardado.');
       return refresh('checkins');
     },
     onError: (e) => toast(errorMessage(e), { tone: 'error' }),
@@ -418,7 +424,7 @@ function CheckInCard({ today, checkIn }: { today: string; checkIn: CheckIn | nul
       <Scale legend="Ánimo" value={mood} onChange={setMood} low="Bajo" high="Muy bien" />
       <Scale legend="Energía" value={energy} onChange={setEnergy} low="Muy baja" high="Muy alta" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-        <Button label="Guardar" onPress={() => save.mutate()} busy={save.isPending} disabled={!mood && !energy} />
+        <Button label="Guardar" onPress={() => save.mutate({ kind: 'checkin', date: today, payload: { ...(mood ? { mood } : {}), ...(energy ? { energy } : {}) }, offline: !onlineManager.isOnline() })} busy={save.isPending && !save.isPaused} disabled={(!mood && !energy) || save.isSuccess} />
         <Button variant="ghost" label="Abrir el check-in completo" onPress={() => router.push('/check-in')} />
       </View>
     </Card>

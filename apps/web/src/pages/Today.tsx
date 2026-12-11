@@ -1,5 +1,5 @@
 import type { CheckIn, Dashboard } from '@dyc/api-client';
-import { useMutation } from '@tanstack/react-query';
+import { onlineManager, useMutation } from '@tanstack/react-query';
 import {
   consistencyGrid,
   consistencyLevel,
@@ -22,8 +22,8 @@ import {
 import { ArrowRight, Award, Crosshair, Flag, Flame, Lock, PenLine, Quote, Timer, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api } from '../app/api';
 import { useLegacyData, useLegacyList } from '../app/legacy';
+import { sendOutbox, type OutboxJob } from '../app/offline';
 import { useToggleChallenge, useToggleHabit } from '../app/mutations';
 import { useDashboard, useRefresh } from '../app/queries';
 import { useSession } from '../app/session';
@@ -485,9 +485,14 @@ function CheckInCard({ today, checkIn }: { today: string; checkIn: CheckIn | nul
   const [mood, setMood] = useState<number | null>(null);
   const [energy, setEnergy] = useState<number | null>(null);
   const save = useMutation({
-    mutationFn: () => api.checkIns.save(today, { ...(mood ? { mood } : {}), ...(energy ? { energy } : {}) }),
-    onSuccess: () => {
-      toast('Check-in guardado.');
+    mutationKey: ['outbox', 'checkin'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: Extract<OutboxJob, { kind: 'checkin' }>) => sendOutbox(job),
+    onMutate: () => {
+      if (!onlineManager.isOnline()) toast('Check-in guardado en este dispositivo. Se enviará al volver la conexión.');
+    },
+    onSuccess: (_r, job) => {
+      if (!job.offline) toast('Check-in guardado.');
       return refresh('checkins');
     },
     onError: (e) => toast(errorMessage(e), { tone: 'error' }),
@@ -527,7 +532,7 @@ function CheckInCard({ today, checkIn }: { today: string; checkIn: CheckIn | nul
       <Scale legend="Ánimo" value={mood} onChange={setMood} low="Bajo" high="Muy bien" />
       <Scale legend="Energía" value={energy} onChange={setEnergy} low="Muy baja" high="Muy alta" />
       <div className="row">
-        <button type="button" className="btn" disabled={(!mood && !energy) || save.isPending} aria-busy={save.isPending} onClick={() => save.mutate()}>
+        <button type="button" className="btn" disabled={(!mood && !energy) || (save.isPending && !save.isPaused) || save.isSuccess} aria-busy={save.isPending && !save.isPaused} onClick={() => save.mutate({ kind: 'checkin', date: today, payload: { ...(mood ? { mood } : {}), ...(energy ? { energy } : {}) }, offline: !onlineManager.isOnline() })}>
           Guardar
         </button>
         <Link to="/check-in" className="btn btn--ghost">

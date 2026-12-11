@@ -1,10 +1,13 @@
 import { addDays, fromCheckIn, legacyList, mergeToolSignals, parseNumber, PILLAR_IDS, todayIn, toCheckInPayload, toolSignals, type CheckInValues, type Day, type PillarId, type ToolSignals } from '@dyc/core';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { onlineManager, useMutation, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api } from '../app/api';
 import { newId, useLegacyData, useModule, useModuleObject } from '../app/legacy';
+import { sendOutbox, type OutboxJob } from '../app/offline';
+
+type CheckInJob = Extract<OutboxJob, { kind: 'checkin' }>;
 import { keys, useProfile, useRefresh } from '../app/queries';
 import { useToast } from '../app/toast';
 import { PageHeader } from '../components/AppShell';
@@ -81,26 +84,33 @@ function CheckInForm({ date, initial, signals, journalId, chosen, isToday }: { d
   const set = <K extends keyof Values>(k: K) => (value: Values[K]) => setV((s) => ({ ...s, [k]: value }));
   const from = (k: keyof ToolSignals, extra?: string) => [merged.from[k] && v[k] === signals[k] ? `Ya registrado en ${merged.from[k]}.` : null, extra].filter(Boolean).join(' ') || undefined;
 
+  // Después de guardar (o de dejarlo en cola sin conexión): agua y gratitud vuelven a Rutina y Diario.
+  const afterSave = async (offline: boolean) => {
+    if (isToday && typeof v.water === 'number' && v.water !== signals.water) dayLog.patch({ dateKey: date, water: v.water }, { undo: false });
+    const thanks = (v.gratitude ?? '').trim();
+    if (thanks && thanks !== signals.gratitude) {
+      if (journalId) journal.update(journalId, { gratitude: thanks }, { undo: false });
+      else journal.add({ id: newId(), date, mood: '', gratitude: thanks, note: '' }, { undo: false });
+    }
+    if (!offline) await refresh('checkins');
+    toast(offline ? 'Check-in guardado en este dispositivo. Se enviará al volver la conexión.' : 'Check-in guardado.');
+    navigate(isToday ? '/' : '/progreso');
+  };
+
   const save = useMutation({
-    mutationFn: () => api.checkIns.save(date, toCheckInPayload(v)),
-    onSuccess: async () => {
-      // Una sola fuente: el agua de hoy y la gratitud vuelven también a Rutina y Diario.
-      if (isToday && typeof v.water === 'number' && v.water !== signals.water) dayLog.patch({ dateKey: date, water: v.water }, { undo: false });
-      const thanks = (v.gratitude ?? '').trim();
-      if (thanks && thanks !== signals.gratitude) {
-        if (journalId) journal.update(journalId, { gratitude: thanks }, { undo: false });
-        else journal.add({ id: newId(), date, mood: '', gratitude: thanks, note: '' }, { undo: false });
-      }
-      await refresh('checkins');
-      toast('Check-in guardado.');
-      navigate(isToday ? '/' : '/progreso');
-    },
+    // Sin conexión queda en cola (guardada) y se envía al volver: app/offline.ts.
+    mutationKey: ['outbox', 'checkin'],
+    scope: { id: 'outbox' },
+    mutationFn: (job: CheckInJob) => sendOutbox(job),
+    onSuccess: (_r, job) => (job.offline ? refresh('checkins') : afterSave(false)),
     onError: (e) => toast(errorMessage(e), { tone: 'error' }),
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate();
+    const offline = !onlineManager.isOnline();
+    save.mutate({ kind: 'checkin', date, payload: toCheckInPayload(v), offline });
+    if (offline) void afterSave(true);
   };
 
   const sections: Record<Exclude<PillarId, 'enfoque'>, ReactNode> = {

@@ -407,6 +407,20 @@ describe('v2 · módulos de la app anterior', () => {
     ]);
   });
 
+  it('compras: productos con foto, tienda y mapa, y el plan de ahorro con tasas', async () => {
+    const { api, auth, sync } = await setup();
+    await api.post('/api/v2/modules/wishes').set(auth).send({ item: { id: 'w1', name: 'Bicicleta', price: 320, currency: 'usd', photo: 'vf_1', store: 'Ciclo Aragua', address: 'Calle Páez 12', mapUrl: 'https://maps.app.goo.gl/x', priority: 'alta' } }).expect(201);
+    await api.post('/api/v2/modules/wishes').set(auth).send({ item: { id: 'w2', name: 'X', price: -5 } }).expect(400);
+    await api.post('/api/v2/modules/wishes').set(auth).send({ item: { id: 'w2', name: 'X', price: 5, mapUrl: 'javascript:alert(1)' } }).expect(400);
+    await api.patch('/api/v2/modules/wishes/w1').set(auth).send({ saved: 60 }).expect(200);
+    await api.patch('/api/v2/modules/savings').set(auth).send({ income: 900, expenses: 600, emergency: 100, rates: { VES: 365 } }).expect(200);
+    await api.patch('/api/v2/modules/savings').set(auth).send({ rates: { VES: 0 } }).expect(400);
+    await api.patch('/api/v2/modules/savings').set(auth).send({ emergency: -1 }).expect(400);
+    const doc = await sync();
+    expect(doc.wishes).toEqual([{ id: 'w1', name: 'Bicicleta', price: 320, currency: 'USD', photo: 'vf_1', link: '', store: 'Ciclo Aragua', address: 'Calle Páez 12', mapUrl: 'https://maps.app.goo.gl/x', priority: 'alta', saved: 60, bought: false, note: '' }]);
+    expect(doc.savings).toEqual({ currency: 'USD', income: 900, expenses: 600, emergency: 100, rates: { VES: 365 } });
+  });
+
   it('objetos cycle, dayLog y budget: PUT completo y PATCH parcial, conservando el resto', async () => {
     const { api, auth, sync } = await setup({ ...OLD_DOC, cycle: { cycleLength: 28, periodLength: 5, notaVieja: 1 }, dayLog: { dateKey: '2026-09-24', water: 5, waterGoal: 8 } });
     let res = await api.patch('/api/v2/modules/cycle').set(auth).send({ cycleLength: 30 }).expect(200);

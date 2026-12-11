@@ -42,6 +42,7 @@ export const LEGACY_KEYS = [
   'ventures',
   'ventureItems',
   'chats',
+  'wishes',
 ] as const;
 export type LegacyKey = (typeof LEGACY_KEYS)[number];
 export const isLegacyKey = (k: unknown): k is LegacyKey => typeof k === 'string' && (LEGACY_KEYS as readonly string[]).includes(k);
@@ -51,11 +52,16 @@ export const isLegacyKey = (k: unknown): k is LegacyKey => typeof k === 'string'
  * anterior; `budget` es nueva (la app anterior guardaba el presupuesto en el
  * localStorage del navegador) y la app anterior la conserva sin leerla.
  */
-export const LEGACY_OBJECT_KEYS = ['cycle', 'dayLog', 'budget'] as const;
+export const LEGACY_OBJECT_KEYS = ['cycle', 'dayLog', 'budget', 'savings'] as const;
 export type LegacyObjectKey = (typeof LEGACY_OBJECT_KEYS)[number];
 export const isLegacyObjectKey = (k: unknown): k is LegacyObjectKey => typeof k === 'string' && (LEGACY_OBJECT_KEYS as readonly string[]).includes(k);
 
 // ---------- Catálogos (mismos valores y colores que la app anterior) ----------
+
+/** Compras: prioridad de cada producto (la alta se ahorra primero). */
+export const WISH_PRIORITIES = ['alta', 'media', 'baja'] as const;
+export type WishPriority = (typeof WISH_PRIORITIES)[number];
+export const WISH_PRIORITY_LABEL: Record<WishPriority, string> = { alta: 'Alta', media: 'Media', baja: 'Baja' };
 
 export const BLOCK_KINDS = ['ex', 'study', 'class', 'project', 'break', 'read'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
@@ -908,10 +914,25 @@ export interface LegacyBudget {
   monthly: number;
 }
 
+/** Nuevo (Compras): con qué se calcula el plan de ahorro. Ver shopping.ts. */
+export interface LegacySavings {
+  /** Moneda de los ingresos y gastos (la de Finanzas). */
+  currency: string;
+  /** Ingreso mensual; 0 = el promedio de Finanzas. */
+  income: number;
+  /** Gastos del mes; 0 = el promedio de Finanzas. */
+  expenses: number;
+  /** Lo que debe sobrar cada mes para emergencias (no se usa para comprar). */
+  emergency: number;
+  /** Cuánto vale 1 unidad de `currency` en otras monedas (p. ej. { VES: 36.5 }). */
+  rates: Record<string, number>;
+}
+
 export interface LegacyObjects {
   cycle: LegacyCycle;
   dayLog: LegacyDayLog;
   budget: LegacyBudget;
+  savings: LegacySavings;
 }
 
 export interface LegacyItems {
@@ -946,6 +967,32 @@ export interface LegacyItems {
   ventures: LegacyVenture;
   ventureItems: LegacyVentureItem;
   chats: LegacyChat;
+  wishes: LegacyWish;
+}
+
+/** Nuevo (Compras): un producto que se quiere comprar. */
+export interface LegacyWish {
+  id: string;
+  name: string;
+  /** Precio en `currency`. */
+  price: number;
+  /** Código de moneda de 3 letras (USD, VES, EUR…). */
+  currency: string;
+  /** Foto: id en /api/images, o "". */
+  photo: string;
+  /** Enlace al producto en una tienda en línea, o "". */
+  link: string;
+  /** Tienda donde lo venden. */
+  store: string;
+  /** Dirección de la tienda. */
+  address: string;
+  /** Enlace a un mapa (Google Maps, Waze…), o "": entonces se busca la dirección. */
+  mapUrl: string;
+  priority: WishPriority;
+  /** Lo que ya se tiene ahorrado para este producto, en `currency`. */
+  saved: number;
+  bought: boolean;
+  note: string;
 }
 
 /** Documento completo de la app anterior: claves conocidas y cualquier otra que traiga. */
@@ -978,6 +1025,8 @@ const weekdays = z
 const checkItem = z.object({ id: legacyIdSchema, name: z.string().max(300), done: z.boolean().default(false) }).strict();
 const checkList = (item: z.AnyZodObject = checkItem) => z.array(item).max(1000).default([]);
 
+/** Código de moneda de 3 letras en mayúsculas (USD, VES, EUR…). */
+const currencyCode = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Moneda no válida (usa 3 letras, como USD)');
 const httpUrl = z.string().trim().max(2000).url('Enlace no válido').refine((u) => /^https?:\/\//i.test(u), 'El enlace debe empezar por http:// o https://');
 /** Id de un archivo en /api/images (igual que el servidor). */
 const fileRef = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, 'Archivo no válido');
@@ -1275,6 +1324,21 @@ const shapes = {
     language: z.string().trim().max(40).optional(),
     units: z.array(z.string().trim().min(1, 'Escribe el nombre de la unidad').max(120)).max(COURSE_UNITS_MAX, `Máximo ${COURSE_UNITS_MAX} unidades por curso`).optional(),
   }),
+  wishes: z.object({
+    id: legacyIdSchema,
+    name: named(120),
+    price: z.number().finite().min(0, 'El precio no puede ser negativo').max(1e12),
+    currency: currencyCode.default('USD'),
+    photo: z.union([z.literal(''), fileRef]).default(''),
+    link: z.union([z.literal(''), httpUrl]).default(''),
+    store: line(120),
+    address: line(300),
+    mapUrl: z.union([z.literal(''), httpUrl]).default(''),
+    priority: z.enum(WISH_PRIORITIES).default('media'),
+    saved: z.number().finite().min(0, 'Lo ahorrado no puede ser negativo').max(1e12).default(0),
+    bought: z.boolean().default(false),
+    note: text(2000),
+  }),
   ventures: z.object({
     id: legacyIdSchema,
     name: named(120),
@@ -1322,6 +1386,16 @@ const objectShapes = {
     waterGoal: z.number().int().min(1).max(40).default(WATER_GOAL_DEFAULT),
   }),
   budget: z.object({ monthly: z.number().finite().min(0, 'El presupuesto no puede ser negativo').max(1e12) }),
+  savings: z.object({
+    currency: currencyCode.default('USD'),
+    income: z.number().finite().min(0, 'El ingreso no puede ser negativo').max(1e12).default(0),
+    expenses: z.number().finite().min(0, 'Los gastos no pueden ser negativos').max(1e12).default(0),
+    emergency: z.number().finite().min(0, 'El fondo de emergencia no puede ser negativo').max(1e12).default(0),
+    rates: z
+      .record(z.string().regex(/^[A-Z]{3}$/, 'Moneda no válida'), z.number().finite().positive('La tasa debe ser mayor que 0').max(1e9))
+      .refine((r) => Object.keys(r).length <= 30, 'Máximo 30 monedas')
+      .default({}),
+  }),
 };
 
 /**
@@ -1404,6 +1478,7 @@ export const legacyItemSchemas = {
   ventures: shapes.ventures.strict(),
   ventureItems: shapes.ventureItems.strict(),
   chats: shapes.chats.strict(),
+  wishes: shapes.wishes.strict(),
 } satisfies Record<LegacyKey, z.ZodTypeAny>;
 
 const patchOf = (o: z.AnyZodObject): z.AnyZodObject => {
@@ -1446,6 +1521,7 @@ export const legacyPatchSchemas = {
   ventures: patchOf(shapes.ventures),
   ventureItems: patchOf(shapes.ventureItems),
   chats: patchOf(shapes.chats),
+  wishes: patchOf(shapes.wishes),
 } satisfies Record<LegacyKey, z.ZodTypeAny>;
 
 /**
@@ -1469,6 +1545,7 @@ export const legacyObjectSchemas = {
   cycle: objectShapes.cycle.strict(),
   dayLog: objectShapes.dayLog.strict(),
   budget: objectShapes.budget.strict(),
+  savings: objectShapes.savings.strict(),
 } satisfies Record<LegacyObjectKey, z.ZodTypeAny>;
 
 /** Cambio parcial de un objeto (PATCH). */
@@ -1476,6 +1553,7 @@ export const legacyObjectPatchSchemas = {
   cycle: patchOf(objectShapes.cycle),
   dayLog: patchOf(objectShapes.dayLog),
   budget: patchOf(objectShapes.budget),
+  savings: patchOf(objectShapes.savings),
 } satisfies Record<LegacyObjectKey, z.ZodTypeAny>;
 
 /** Valores con los que se completa un objeto que falta o está a medias (como `ur()` en la app anterior). */
@@ -1484,6 +1562,7 @@ export function legacyObjectDefaults<K extends LegacyObjectKey>(key: K, today: D
     cycle: { ...CYCLE_DEFAULTS },
     dayLog: { dateKey: today, water: 0, waterGoal: WATER_GOAL_DEFAULT },
     budget: { monthly: 0 },
+    savings: { currency: 'USD', income: 0, expenses: 0, emergency: 0, rates: {} },
   };
   return defaults[key];
 }

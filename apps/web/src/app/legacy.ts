@@ -17,10 +17,11 @@ import {
   undoLegacyOp,
   type LegacyUndoStep,
 } from '@dyc/core';
-import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { errorMessage } from '../components/States';
 import { api } from './api';
+import { sendLegacy, type LegacyJob, type LegacyObjectJob } from './offline';
 import { useToast } from './toast';
 
 /**
@@ -46,17 +47,8 @@ export const newId = newLegacyId;
 
 type Op<K extends LegacyKey> = LegacyOp<K>;
 
-function send<K extends LegacyKey>(key: K, op: Op<K>): Promise<{ updatedAt: string }> {
-  switch (op.type) {
-    case 'add':
-      return api.modules.add(key, op.item);
-    case 'update':
-      return api.modules.update(key, op.id, op.patch);
-    case 'remove':
-      return api.modules.remove(key, op.id);
-    case 'reorder':
-      return api.modules.reorder(key, op.ids);
-  }
+function send<K extends LegacyKey>(key: K, op: Op<K>): Promise<{ updatedAt: string | null; item?: unknown }> {
+  return sendLegacy({ key, op } as LegacyJob);
 }
 
 /**
@@ -112,15 +104,17 @@ export function useModule<K extends LegacyKey>(key: K, hook: ChangeOpts = {}) {
   const m = useMutation({
     mutationKey: ['legacy', key],
     // En orden: crear algo y marcarlo enseguida no debe llegar al revés al servidor.
+    // Sin conexión el cambio espera en cola (guardada en el navegador) y sale al volver.
     scope: { id: 'legacy' },
-    mutationFn: (op: Op<K>) => send(key, op),
-    onMutate: async (op) => {
+    mutationFn: (job: LegacyJob<K>) => sendLegacy(job as LegacyJob),
+    onMutate: async ({ op }) => {
+      if (!onlineManager.isOnline()) reloadAfterSave = true;
       await qc.cancelQueries({ queryKey: LEGACY_QUERY });
       const prev = qc.getQueryData<Legacy>(LEGACY_QUERY);
       if (prev) qc.setQueryData<Legacy>(LEGACY_QUERY, { ...prev, data: applyLegacyOp(prev.data, key, op) });
       return { prev };
     },
-    onSuccess: (res, op) => {
+    onSuccess: (res, { op }) => {
       // La copia del servidor sustituye a la optimista; no se recarga todo el documento.
       const item = 'item' in res ? (res.item as LegacyItems[K]) : null;
       qc.setQueryData<Legacy>(LEGACY_QUERY, (prev) => prev && { data: op.type === 'add' || op.type === 'update' ? legacyWithSaved(prev.data, key, item) : prev.data, updatedAt: res.updatedAt ?? prev.updatedAt });
@@ -138,7 +132,7 @@ export function useModule<K extends LegacyKey>(key: K, hook: ChangeOpts = {}) {
     const run = (op: Op<K>, opts?: ChangeOpts) => {
       const prev = undoable && opts?.undo !== false ? qc.getQueryData<Legacy>(LEGACY_QUERY) : undefined;
       const steps = prev ? undoLegacyOp(prev.data, key, op) : null;
-      mutate(op);
+      mutate({ key, op });
       if (steps)
         toast(legacyChangeLabel(op.type), {
           key: 'undo',
@@ -172,8 +166,9 @@ export function useModuleObject<K extends LegacyObjectKey>(key: K, hook: ChangeO
   const { mutate } = useMutation({
     mutationKey: ['legacy', key],
     scope: { id: 'legacy' },
-    mutationFn: (patch: Partial<LegacyObjects[K]>) => api.modules.patch(key, patch),
-    onMutate: async (patch) => {
+    mutationFn: (job: LegacyObjectJob) => sendLegacy(job) as Promise<{ updatedAt: string | null; value: LegacyObjects[K] }>,
+    onMutate: async ({ patch }) => {
+      if (!onlineManager.isOnline()) reloadAfterSave = true;
       await qc.cancelQueries({ queryKey: LEGACY_QUERY });
       const prev = qc.getQueryData<Legacy>(LEGACY_QUERY);
       if (prev) qc.setQueryData<Legacy>(LEGACY_QUERY, { ...prev, data: { ...prev.data, [key]: { ...legacyObject(prev.data, key), ...patch } } });
@@ -195,11 +190,11 @@ export function useModuleObject<K extends LegacyObjectKey>(key: K, hook: ChangeO
       patch: (patch: Partial<LegacyObjects[K]>, opts?: ChangeOpts) => {
         const prev = undoable && opts?.undo !== false ? qc.getQueryData<Legacy>(LEGACY_QUERY) : undefined;
         const back = prev ? undoLegacyObjectPatch(prev.data, key, patch) : null;
-        mutate(patch);
+        mutate({ key, patch, object: true });
         if (back)
           toast(legacyChangeLabel('update'), {
             key: 'undo',
-            action: { label: 'Deshacer', run: () => mutate(back) },
+            action: { label: 'Deshacer', run: () => mutate({ key, patch: back, object: true }) },
           });
       },
     }),
