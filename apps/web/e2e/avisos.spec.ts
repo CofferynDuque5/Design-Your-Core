@@ -15,7 +15,7 @@ test('avisa antes, al empezar y al terminar un curso del horario', async ({ page
   // Lunes 4 de enero de 2027, 17:49:40 en la zona de las pruebas.
   await page.clock.install({ time: new Date('2027-01-04T17:49:40-06:00') });
   await page.goto('/horario');
-  const prompt = page.getByRole('region', { name: 'Avisos en esta computadora' });
+  const prompt = page.getByRole('region', { name: 'Avisos en este dispositivo' });
   await prompt.getByRole('button', { name: 'Activar avisos' }).click();
   await expect(prompt.getByText('Avisos activados aquí.')).toBeVisible();
   const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.title));
