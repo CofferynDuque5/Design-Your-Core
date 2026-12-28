@@ -1,4 +1,4 @@
-import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, activityCount, type ActivityKind, type LessonActivity, unitWord, addUnitPatch, courseUnits, nextUnitNumber, numberedUnit, formatLength, lessonsByUnit, removeUnitPatch, renameUnitPatch, lessonsFromPlaylist, lessonsPatch, nextLesson, normalizeCourseUrl, validCourseUrl, youtubeRef, lessonKind, type CourseLesson, type LegacyCourse } from '@dyc/core';
+import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, activityCount, type ActivityKind, type LessonActivity, unitWord, addUnitPatch, courseUnits, nextUnitNumber, numberedUnit, formatLength, lessonsByUnit, removeUnitPatch, renameUnitPatch, lessonsFromPlaylist, lessonsPatch, currentLesson, formatClock, lessonPlaybackPatch, lessonStart, normalizeCourseUrl, validCourseUrl, youtubeRef, lessonKind, type CourseLesson, type LegacyCourse } from '@dyc/core';
 import { space } from '@dyc/tokens';
 import { useIsMutating } from '@tanstack/react-query';
 import { AudioLines, BookOpenText, Bookmark, ChartColumnBig, Check, ClipboardCheck, ExternalLink, FolderPlus, Layers, ListChecks, ListVideo, NotebookPen, Pencil, Play, Plus, Target, Trash2, X, type LucideIcon } from 'lucide-react-native';
@@ -8,7 +8,7 @@ import { newId, useLegacyData, useLegacyList, type ChangeOpts } from '../lib/leg
 import { useTheme } from '../lib/theme';
 import { CheckRow, IconButton, Suggestions } from './tools';
 import { Button, Chip, Field, T } from './ui';
-import { YouTubeLengthReader, YouTubeView, type LengthFound } from './YouTubeView';
+import { YouTubeLengthReader, YouTubeView, type LengthFound, type YouTubeViewHandle } from './YouTubeView';
 
 /**
  * Unidades y lecciones de un curso: se marcan como vistas, se añaden a mano o
@@ -43,6 +43,7 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
   const [status, setStatus] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const latest = useRef(c);
+  const player = useRef<YouTubeViewHandle>(null);
   latest.current = c;
   const current = () => mine.current ?? latest.current.lessons ?? [];
   const now = (): LegacyCourse => ({ ...latest.current, lessons: current(), units: mineUnits.current ?? latest.current.units ?? [] });
@@ -81,7 +82,7 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
   const done = lessons.filter((l) => l.done).length;
   const ref = youtubeRef(c.url);
   const list = ref?.list;
-  const next = nextLesson(c);
+  const next = currentLesson({ lessons });
   const played = lessons.find((l) => l.id === playing);
   const playedRef = played?.url ? youtubeRef(played.url) : null;
   const canPlay = Platform.OS !== 'web';
@@ -112,17 +113,21 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
             key={played.id}
             video={playedRef.video}
             list=""
-            start={playedRef.start}
+            ref={player}
+            start={lessonStart(played, playedRef.start)}
             title={played.title}
             onProgress={(s) => {
-              // Al terminar el video, la lección queda vista sola.
-              const l = current().find((x) => x.id === played.id);
-              if (l && !l.done && s.duration && s.position / s.duration >= 0.97) toggle(played.id, true, { undo: false });
+              if (!current().some((x) => x.id === played.id)) return;
+              apply(lessonPlaybackPatch(now(), played.id, s), { undo: false });
+              const l = current().find((x) => x.id === played.id)!;
+              setStatus(l.position ? `Guardado: «${l.title}» en ${formatClock(l.position)}.` : `«${l.title}» vista.`);
             }}
+            onIdle={() => setStatus('Dale a reproducir primero: todavía no hay un minuto nuevo que guardar.')}
             onError={() => setStatus('Este video no se puede ver aquí. Ábrelo en YouTube.')}
           />
+          <Button label="Guardar progreso" onPress={() => player.current?.snapshot()} />
           <T v="small" tint="muted">
-            Al terminar el video, la lección se marca como vista.
+            Se guarda solo al pausar o salir. Al terminar el video, la lección se marca como vista.
           </T>
         </View>
       )}

@@ -16,14 +16,16 @@ self.addEventListener('push', (event) => {
       const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       const visible = wins.find((w) => w.visibilityState === 'visible');
       // Con el panel a la vista, la alarma suena dentro del panel.
-      if (visible) {
+      if (visible && tag !== 'dyc-prueba') {
         visible.postMessage({ type: 'dyc-alarm', id: tag, title, body, url });
         return;
       }
+      // El panel, si está abierto en segundo plano, puede haber mostrado ya este mismo aviso.
+      const shown = await self.registration.getNotifications({ tag });
       await self.registration.showNotification(title, {
         body,
         tag,
-        renotify: true,
+        renotify: shown.length === 0,
         requireInteraction: true,
         silent: false,
         vibrate: [600, 300, 600, 300, 600],

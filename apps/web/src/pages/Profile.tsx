@@ -15,7 +15,7 @@ import { Dialog } from '../components/Dialog';
 import { PasswordField, Segmented, TextArea, TextField } from '../components/Form';
 import { pillarShort } from '../components/Pillar';
 import { ErrorState, errorMessage, Loading } from '../components/States';
-import { disablePush, enablePush, playAlarm, pushSupported, readAlarmPrefs, saveAlarmPrefs } from '../lib/alarms';
+import { disablePush, enablePush, playAlarm, testPush, readAlarmPrefs, saveAlarmPrefs } from '../lib/alarms';
 import { deviceTimeZone } from '../lib/format';
 
 export function Profile() {
@@ -332,16 +332,7 @@ function AlarmsSection() {
   const test = () => {
     const stop = playAlarm(3);
     window.setTimeout(stop, 3200);
-    if (pushSupported() && Notification.permission === 'granted')
-      void navigator.serviceWorker.ready
-        .then((r) =>
-          r.showNotification('Prueba de alarma', {
-            body: 'Así te avisará Design Your Core.',
-            icon: '/icon-192.png',
-            tag: 'dyc-prueba',
-          }),
-        )
-        .catch(() => undefined);
+    void testPush().then(setNote);
   };
   const row = (label: string, checked: boolean, onChange: (v: boolean) => void) => (
     <label className="setting-row">
@@ -381,6 +372,8 @@ function AlarmsSection() {
               />
             </div>
           )}
+          {prefs.classes && prefs.classLead > 0 && row('Avisarme también justo al empezar', prefs.classStart, (classStart) => apply({ ...prefs, classStart }))}
+          {prefs.classes && row('Al terminar un curso, recordarme guardar el progreso', prefs.classEnd, (classEnd) => apply({ ...prefs, classEnd }))}
           {row('Recordatorios del Calendario', prefs.reminders, (reminders) => apply({ ...prefs, reminders }))}
           {row('Tareas de la Agenda con aviso', prefs.tasks, (tasks) => apply({ ...prefs, tasks }))}
           {row('Rutinas y cuidados de mascotas', prefs.routines, (routines) => apply({ ...prefs, routines }))}
@@ -427,7 +420,7 @@ function AlarmsSection() {
           )}
           <div>
             <button type="button" className="btn btn--secondary btn--sm" onClick={test}>
-              <BellRing size={16} aria-hidden="true" /> Probar el sonido
+              <BellRing size={16} aria-hidden="true" /> Probar aviso y sonido
             </button>
           </div>
         </div>

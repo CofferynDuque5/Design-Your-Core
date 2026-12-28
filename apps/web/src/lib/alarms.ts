@@ -1,4 +1,4 @@
-import { DEFAULT_NOTIFY, expandNotificationPlan, notificationPlan, parseNotifyPrefs, type AlarmAt, type LegacyData, type NotifyPrefs } from '@dyc/core';
+import { DEFAULT_NOTIFY, NOTIFY_MAX_WEB, expandNotificationPlan, notificationPlan, parseNotifyPrefs, type AlarmAt, type LegacyData, type NotifyPrefs } from '@dyc/core';
 import { api } from '../app/api';
 
 /**
@@ -18,6 +18,15 @@ export function readAlarmPrefs(): NotifyPrefs {
   }
 }
 
+/** ¿Ya eligió alguna vez sus alarmas en este navegador? */
+export function alarmsConfigured(): boolean {
+  try {
+    return localStorage.getItem(PREFS_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function saveAlarmPrefs(p: NotifyPrefs) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(p));
@@ -34,7 +43,7 @@ export function onAlarmPrefs(fn: (p: NotifyPrefs) => void): () => void {
 }
 
 /** Las alarmas de los próximos días con los datos y las preferencias de ahora. */
-export const upcomingAlarms = (data: LegacyData | undefined, prefs: NotifyPrefs, now = new Date()): AlarmAt[] => expandNotificationPlan(notificationPlan(data, prefs, now), now);
+export const upcomingAlarms = (data: LegacyData | undefined, prefs: NotifyPrefs, now = new Date()): AlarmAt[] => expandNotificationPlan(notificationPlan(data, prefs, now, NOTIFY_MAX_WEB), now);
 
 export const pushSupported = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
@@ -55,11 +64,46 @@ export async function enablePush(): Promise<'on' | 'denied' | 'unsupported'> {
   if (!pushSupported()) return 'unsupported';
   const reg = await navigator.serviceWorker.ready;
   const { publicKey } = await api.push.key();
-  const current = await reg.pushManager.getSubscription();
+  let current = await reg.pushManager.getSubscription();
+  // Una suscripción hecha con otra clave (por ejemplo, antes de cambiar de base de datos) ya no recibe nada.
+  if (current && !sameKey(current.options?.applicationServerKey, publicKey)) {
+    await current.unsubscribe().catch(() => false);
+    current = null;
+  }
   const sub = current ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) as BufferSource }));
   const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
   await api.push.subscribe({ endpoint: json.endpoint, keys: json.keys });
   return 'on';
+}
+
+function sameKey(a: ArrayBuffer | null | undefined, publicKey: string): boolean {
+  if (!a) return true; // El navegador no lo dice.
+  const x = new Uint8Array(a);
+  const y = keyBytes(publicKey);
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+/**
+ * Prueba de verdad: el servidor manda un aviso a este navegador por el mismo
+ * camino que los de los cursos. Devuelve qué pasó, para mostrarlo.
+ */
+export async function testPush(): Promise<string> {
+  if (!('Notification' in window)) return 'Este navegador no muestra avisos.';
+  const r = await enablePush().catch(() => 'unsupported' as const);
+  if (r === 'denied') return 'El navegador tiene bloqueados los avisos. Permítelos en el candado junto a la dirección.';
+  if (r === 'on') {
+    const sent = await api.push.test().then((x) => x.sent, () => 0);
+    if (sent > 0) return 'Aviso enviado: debe aparecer en unos segundos en una esquina de la pantalla. Si no lo ves, revisa las notificaciones de tu computadora.';
+  }
+  const opts: NotificationOptions = { body: 'Así te avisaremos cuando empiece tu curso.', icon: '/icon-192.png', tag: 'dyc-prueba' };
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  try {
+    if (reg) await reg.showNotification('Los avisos funcionan', opts);
+    else new Notification('Los avisos funcionan', opts);
+  } catch {
+    return 'Este navegador no pudo mostrar el aviso.';
+  }
+  return 'Aviso mostrado. Llegarán mientras el panel esté abierto, aunque sea en otra pestaña o minimizado: con el panel cerrado, el servidor no pudo enviarlo.';
 }
 
 export async function disablePush() {

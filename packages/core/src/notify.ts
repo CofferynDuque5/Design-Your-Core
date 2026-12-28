@@ -14,6 +14,10 @@ export interface NotifyPrefs {
   classes: boolean;
   /** Minutos de antelación para las clases y cursos. */
   classLead: number;
+  /** Otro aviso justo cuando empieza la clase o el curso. */
+  classStart: boolean;
+  /** Al terminar la hora de un curso: recordar guardar el progreso. */
+  classEnd: boolean;
   reminders: boolean;
   tasks: boolean;
   /** Rutinas y cuidados de mascotas con hora y días. */
@@ -43,6 +47,8 @@ export const DEFAULT_NOTIFY: NotifyPrefs = {
   enabled: false,
   classes: true,
   classLead: 10,
+  classStart: true,
+  classEnd: true,
   reminders: true,
   tasks: true,
   routines: true,
@@ -100,6 +106,8 @@ export function waterTimes(from: string, to: string, every: number): string[] {
 export const CLASS_LEADS = [0, 5, 10, 15, 30] as const;
 /** iOS guarda como mucho 64 avisos programados; dejamos sitio al del check-in. */
 export const NOTIFY_MAX = 60;
+/** El navegador no tiene ese límite. */
+export const NOTIFY_MAX_WEB = 500;
 
 export type NotifyTrigger =
   | { kind: 'daily'; hour: number; minute: number }
@@ -123,6 +131,8 @@ export function parseNotifyPrefs(v: unknown): NotifyPrefs {
     enabled: bool(o.enabled, DEFAULT_NOTIFY.enabled),
     classes: bool(o.classes, DEFAULT_NOTIFY.classes),
     classLead: (CLASS_LEADS as readonly number[]).includes(o.classLead as number) ? (o.classLead as number) : DEFAULT_NOTIFY.classLead,
+    classStart: bool(o.classStart, DEFAULT_NOTIFY.classStart),
+    classEnd: bool(o.classEnd, DEFAULT_NOTIFY.classEnd),
     reminders: bool(o.reminders, DEFAULT_NOTIFY.reminders),
     tasks: bool(o.tasks, DEFAULT_NOTIFY.tasks),
     routines: bool(o.routines, DEFAULT_NOTIFY.routines),
@@ -160,9 +170,11 @@ export function parseLooseTime(v: string): { hour: number; minute: number } | nu
 
 const leadText = (min: number) => (min === 0 ? 'ahora' : `en ${min} min`);
 
-export function notificationPlan(data: LegacyData | null | undefined, prefs: NotifyPrefs, now: Date = new Date()): PlannedNotification[] {
+export function notificationPlan(data: LegacyData | null | undefined, prefs: NotifyPrefs, now: Date = new Date(), max: number = NOTIFY_MAX): PlannedNotification[] {
   if (!prefs.enabled) return [];
   const out: PlannedNotification[] = [];
+  // Avisos de «empieza ahora» y «terminó»: van al final, así son los primeros en salir si no caben todos.
+  const extra: PlannedNotification[] = [];
 
   if (prefs.tasks) {
     for (const t of legacyList(data, 'tasks')) {
@@ -177,16 +189,25 @@ export function notificationPlan(data: LegacyData | null | undefined, prefs: Not
 
   if (prefs.classes) {
     const courses = new Map(legacyList(data, 'courses').map((c) => [c.id, c]));
+    const weeklyAt = (day: number, hhmm: string, before = 0): NotifyTrigger => {
+      const [h, m] = hhmm.split(':').map(Number);
+      const total = ((day - 1) * 1440 + h * 60 + m - before + 7 * 1440) % (7 * 1440);
+      return { kind: 'weekly', weekday: Math.floor(total / 1440) + 1, hour: Math.floor((total % 1440) / 60), minute: total % 60 };
+    };
     for (const k of showableClasses(legacyList(data, 'classes'))) {
-      const [h, m] = k.start.split(':').map(Number);
-      let total = (k.day - 1) * 1440 + h * 60 + m - prefs.classLead;
-      total = (total + 7 * 1440) % (7 * 1440);
-      const trigger: NotifyTrigger = { kind: 'weekly', weekday: Math.floor(total / 1440) + 1, hour: Math.floor((total % 1440) / 60), minute: total % 60 };
+      const trigger = weeklyAt(k.day, k.start, prefs.classLead);
       const course = k.course ? courses.get(k.course) : undefined;
       if (course && course.status !== 'hecho')
         out.push({ id: `class-${k.id}`, title: `Curso ${leadText(prefs.classLead)}: ${courseName(course)}`, body: 'Toca para continuar donde lo dejaste.', url: `/cursos?abrir=${encodeURIComponent(course.id)}`, trigger });
       else if (!k.course)
         out.push({ id: `class-${k.id}`, title: `${k.title} ${leadText(prefs.classLead)}`, body: [`De ${k.start} a ${k.end}`, k.room].filter(Boolean).join(' · '), url: '/horario', trigger });
+      if (k.course && (!course || course.status === 'hecho')) continue;
+      const url = course ? `/cursos?abrir=${encodeURIComponent(course.id)}` : '/horario';
+      const name = course ? courseName(course) : k.title;
+      if (prefs.classStart && prefs.classLead > 0)
+        extra.push({ id: `class-start-${k.id}`, title: `Empieza ahora: ${name}`, body: course ? `Hasta las ${k.end}. Toca para continuar donde lo dejaste.` : [`Hasta las ${k.end}`, k.room].filter(Boolean).join(' · '), url, trigger: weeklyAt(k.day, k.start) });
+      if (prefs.classEnd && course)
+        extra.push({ id: `class-end-${k.id}`, title: `Terminó tu hora de ${name}`, body: 'Antes de salir, guarda tu progreso.', url: `/cursos?guardar=${encodeURIComponent(course.id)}`, trigger: weeklyAt(k.day, k.end) });
     }
   }
 
@@ -228,7 +249,7 @@ export function notificationPlan(data: LegacyData | null | undefined, prefs: Not
   if (prefs.cheers)
     for (let d = 1; d <= 7; d++) care.push({ id: `cheer-${d}`, title: 'Un mensaje para ti', body: POSITIVE_MESSAGES[(d * 2) % POSITIVE_MESSAGES.length], url: '/', trigger: { kind: 'weekly', weekday: d, ...hm(prefs.cheerTime) } });
 
-  return [...care, ...out].slice(0, NOTIFY_MAX);
+  return [...care, ...out, ...extra].slice(0, max);
 }
 
 /** Una alarma con fecha y hora exactas (para el panel web y su servidor de avisos). */
@@ -243,7 +264,7 @@ export interface AlarmAt {
 
 /** Cuántos días por delante se programan en el servidor (el panel los renueva cada vez que se abre). */
 export const ALARM_DAYS = 14;
-export const ALARM_MAX = 200;
+export const ALARM_MAX = 1000;
 
 /**
  * Convierte el plan (semanal, mensual o con fecha) en alarmas concretas de los

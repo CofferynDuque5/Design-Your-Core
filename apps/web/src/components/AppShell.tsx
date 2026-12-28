@@ -10,6 +10,7 @@ import { Logo } from './Logo';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { FocusWatcher } from './FocusWatcher';
 import { AlarmWatcher } from './AlarmWatcher';
+import { CourseDraftSync } from './CourseDraftSync';
 import { SuggestButton } from './Suggestions';
 
 const NAV = [
@@ -181,6 +182,7 @@ export function AppShell() {
       </main>
       <FocusWatcher />
       <AlarmWatcher />
+      <CourseDraftSync />
       <nav className="tabbar" aria-label="Principal">
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end} className="tabbar__link">

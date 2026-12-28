@@ -26,10 +26,15 @@ export const tokenStore = {
   },
 };
 
+// `keepalive`: un cambio pequeño termina de guardarse aunque se cierre la pestaña
+// justo después (el navegador admite hasta 64 KB en total).
+const KEEPALIVE_MAX = 30_000;
+const webFetch: typeof fetch = (input, init) => fetch(input, init?.method !== 'GET' && typeof init?.body === 'string' && init.body.length < KEEPALIVE_MAX ? { ...init, keepalive: true } : init);
+
 export const api = createClient({
   baseUrl: import.meta.env.VITE_API_URL ?? '',
   getToken: () => token,
   // Token caducado o revocado: se cierra la sesión y se vuelve al acceso.
   onUnauthorized: () => tokenStore.set(null),
-  ...(demo ? { fetch: demo.fetch } : {}),
+  fetch: demo ? demo.fetch : webFetch,
 });

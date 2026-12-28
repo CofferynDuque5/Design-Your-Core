@@ -46,7 +46,7 @@ describe('Cursos y Horario en el móvil', () => {
     expect(await screen.findByLabelText('Unidades de «Intro»: Unit 1: Basics, Unit 2: Variables')).toBeOnTheScreen();
     fireEvent.press(screen.getByRole('button', { name: 'Editar «Intro»' }));
     fireEvent.press(await screen.findByRole('radio', { name: 'Inglés' }));
-    fireEvent.press(screen.getByRole('button', { name: /Guardar/ }));
+    fireEvent.press(screen.getAllByRole('button', { name: /Guardar/ }).at(-1)!);
     await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: '/api/v2/modules/courses/p1', body: { language: 'en' } }));
   });
 
@@ -89,16 +89,17 @@ describe('Cursos y Horario en el móvil', () => {
     await waitFor(() =>
       expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: '/api/v2/modules/courses/cr1', body: { position: 605, duration: 1200, progress: 50, status: 'curso' } }),
     );
-    expect(await screen.findByText('Guardado: Vas en 10:05 de 20:00.')).toBeOnTheScreen();
+    expect(await screen.findByText(/Guardado solo a las .*: vas en 10:05 de 20:00\./)).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: 'Guardar progreso' }).at(-1)).toBeOnTheScreen();
   });
 
   it('Cursos: anota el avance de Udemy y lo agrega al horario', async () => {
     const api = fakeModules(legacyDoc());
     renderRouter('./src/app', { initialUrl: '/cursos' });
-    fireEvent.press(await screen.findByRole('button', { name: 'Anotar avance de «Curso en Udemy»' }));
+    fireEvent.press(await screen.findByRole('button', { name: 'Guardar progreso de «Curso en Udemy»' }));
     fireEvent.changeText(await screen.findByLabelText('Dónde lo dejaste (opcional)'), 'Módulo 3');
     fireEvent.press(screen.getByRole('radio', { name: '40 %' }));
-    fireEvent.press(screen.getByRole('button', { name: 'Guardar avance' }));
+    fireEvent.press(screen.getAllByRole('button', { name: 'Guardar progreso' }).at(-1)!);
     await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: '/api/v2/modules/courses/cr2', body: { spot: 'Módulo 3', progress: 40, status: 'curso' } }));
 
     fireEvent.press(screen.getByRole('button', { name: 'Agregar «Inglés básico» al horario' }));

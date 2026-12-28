@@ -50,6 +50,27 @@ describe('avisos del panel web (Web Push)', () => {
     expect(await db.row('SELECT 1 FROM "WebPushSubscription"')).toBeNull();
   });
 
+  it('el aviso de prueba llega por el mismo camino, solo a quien lo pide', async () => {
+    const sent: PushPayload[] = [];
+    const { api } = makeApp({ sendPush: async (_s, p) => (sent.push(p), true) });
+    const { token } = await registerUser(api);
+    expect((await api.post('/api/push/test').set(bearer(token)).send({}).expect(200)).body).toMatchObject({ sent: 0 });
+    await api.post('/api/push/subscription').set(bearer(token)).send({ subscription: sub }).expect(200);
+    const other = await registerUser(api);
+    expect((await api.post('/api/push/test').set(bearer(other.token)).send({}).expect(200)).body).toMatchObject({ sent: 0 });
+    expect((await api.post('/api/push/test').set(bearer(token)).send({}).expect(200)).body).toMatchObject({ sent: 1, failed: 0 });
+    expect(sent).toEqual([expect.objectContaining({ tag: 'dyc-prueba' })]);
+    await api.post('/api/push/test').send({}).expect(401);
+  });
+
+  it('guarda dos semanas de alarmas de una vez', async () => {
+    const { api } = makeApp();
+    const { token } = await registerUser(api);
+    const alarms = Array.from({ length: 700 }, (_, i) => ({ id: `class-${i}`, at: new Date(Date.now() + (i + 1) * 60_000).toISOString(), title: `Curso «${i}»`, body: "d'aquí", url: '/cursos?abrir=x' }));
+    expect((await api.put('/api/push/alarms').set(bearer(token)).send({ alarms }).expect(200)).body.count).toBe(700);
+    expect(await db.row('SELECT "title", "at" FROM "WebPushAlarm" WHERE "id" = $1', ['class-5'])).toEqual({ title: 'Curso «5»', at: new Date(alarms[5].at) });
+  });
+
   it('pide sesión para suscribirse', async () => {
     const { api } = makeApp();
     await api.post('/api/push/subscription').send({ subscription: sub }).expect(401);

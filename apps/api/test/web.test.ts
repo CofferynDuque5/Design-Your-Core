@@ -30,6 +30,8 @@ describe('web en el mismo dominio', () => {
         `script-src 'self' 'sha256-${hash}' https://www.youtube.com https://s.ytimg.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`,
       );
       expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
+      // Sin esto YouTube no deja ver los videos de los cursos (error 153).
+      expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     }
   });
 

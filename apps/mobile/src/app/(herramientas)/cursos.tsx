@@ -23,6 +23,9 @@ import {
   STUDY_SESSIONS,
   STUDY_WEEKLY,
   courseResume,
+  formatClock,
+  parseClock,
+  type PlaybackAt,
   coursePlaybackPatch,
   coursesBySubtopic,
   coursesByTopic,
@@ -102,7 +105,7 @@ export default function Cursos() {
   const [planning, setPlanning] = useState(false);
   const [listing, setListing] = useState<string | null>(null);
   const router = useRouter();
-  const { abrir } = useLocalSearchParams<{ abrir?: string }>();
+  const { abrir, guardar } = useLocalSearchParams<{ abrir?: string; guardar?: string }>();
   // Al volver a la app después de abrir un curso de Udemy, Coursera…: pregunta hasta dónde llegaste.
   const away = useRef<string | null>(null);
   useEffect(() => {
@@ -114,6 +117,12 @@ export default function Cursos() {
     });
     return () => sub.remove();
   }, []);
+  // «/cursos?guardar=<id>» (el aviso de que terminó la hora): anota hasta dónde llegó.
+  useEffect(() => {
+    if (!guardar || !legacy.data) return;
+    if (courses.some((x) => x.id === guardar)) setLogging(guardar);
+    router.setParams({ guardar: undefined });
+  }, [guardar, legacy.data, courses, router]);
   // «/cursos?abrir=<id>» (desde el Horario o un aviso): abre el curso.
   useEffect(() => {
     if (!abrir || !legacy.data) return;
@@ -492,7 +501,7 @@ function CourseRow({ course: c, next, onEdit, onStatus, onOpen, onLog, onSchedul
           icon={<ListChecks size={16} color={colors.primary} />}
           onPress={() => onLessons(c)}
         />
-        {!watch && !!c.url && !c.lessons?.length && <Button small variant="ghost" label="Anotar avance" accessibilityLabel={`Anotar avance de «${name}»`} icon={<Gauge size={16} color={colors.primary} />} onPress={() => onLog(c)} />}
+        {status !== 'hecho' && <Button small variant="ghost" label="Guardar progreso" accessibilityLabel={`Guardar progreso de «${name}»`} icon={<Gauge size={16} color={colors.primary} />} onPress={() => onLog(c)} />}
         <Button small variant="ghost" label="Al horario" accessibilityLabel={`Agregar «${name}» al horario`} icon={<CalendarPlus size={16} color={colors.primary} />} onPress={() => onSchedule(c)} />
         {!!inSchedule && (
           <Pressable accessibilityRole="link" accessibilityLabel={`En tu horario: ${inSchedule}`} onPress={() => router.push('/horario')} hitSlop={8}>
@@ -512,17 +521,20 @@ function Watch({ course: c, onClose }: { course: LegacyCourse; onClose: () => vo
   const update = useCourseUpdate();
   const ref = youtubeRef(c.url)!;
   const video = c.video || ref.video;
-  const start = c.position && (!c.video || c.video === video) && courseProgress(c) < 100 ? Math.max(0, c.position - 3) : ref.start;
+  const start = c.position && (!c.video || c.video === video) && courseProgress({ ...c, lessons: undefined }) < 100 ? Math.max(0, c.position - 3) : ref.start;
   const latest = useRef(c);
   latest.current = c;
   const player = useRef<YouTubeViewHandle>(null);
   const closing = useRef(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const save = (s: { position: number; duration: number; video?: string; index?: number; count?: number }) => {
+  const byHand = useRef(false);
+  const save = (s: PlaybackAt) => {
     const patch = coursePlaybackPatch(latest.current, s);
     update(latest.current, patch, { undo: false });
-    setSaved(courseResume({ ...latest.current, ...patch } as LegacyCourse));
+    const time = new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' });
+    setSaved(`${byHand.current ? 'Progreso guardado' : 'Guardado solo'} a las ${time}: vas en ${formatClock(s.position)} de ${formatClock(s.duration)}.`);
+    byHand.current = false;
     if (closing.current) onClose();
   };
   // Al cerrar se pide la posición actual; si no llega enseguida, se cierra igual.
@@ -535,18 +547,31 @@ function Watch({ course: c, onClose }: { course: LegacyCourse; onClose: () => vo
   return (
     <Sheet open onClose={close} title={courseName(c)}>
       <View style={{ gap: space[3] }}>
-        <YouTubeView ref={player} video={video} list={ref.list} start={start} title={courseName(c)} onProgress={save} onError={() => setFailed(true)} />
+        <YouTubeView ref={player} video={video} list={ref.list} start={start} title={courseName(c)} onProgress={save} onError={() => setFailed(true)} onIdle={() => {
+          byHand.current = false;
+          if (closing.current) onClose();
+          else setSaved('Dale a reproducir primero: todavía no hay un minuto nuevo que guardar.');
+        }} />
         <T v="small" tint={failed ? 'danger' : 'muted'} accessibilityLiveRegion="polite">
           {failed
             ? 'Este video no se puede ver aquí. Ábrelo en YouTube.'
             : saved
-              ? `Guardado: ${saved}.`
+              ? saved
               : c.position
-                ? `${courseResume(c)}: sigue desde ahí. Se guarda cada vez que pausas.`
-                : 'Se guarda dónde lo pausas, para seguir después desde aquí o desde la web.'}
+                ? `Sigue desde ${formatClock(c.position)}. Se guarda solo al pausar o salir, y con el botón cuando quieras.`
+                : 'Se guarda solo al pausar o salir, y con el botón cuando quieras. Después sigues desde aquí o desde la web.'}
         </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-          <Button label="Cerrar" onPress={close} />
+          {!failed && (
+            <Button
+              label="Guardar progreso"
+              onPress={() => {
+                byHand.current = true;
+                player.current?.snapshot();
+              }}
+            />
+          )}
+          <Button variant="ghost" label="Cerrar" onPress={close} />
           <Button variant="ghost" label="Abrir en YouTube" icon={<ExternalLink size={16} color={colors.primary} />} onPress={() => Linking.openURL(c.url).catch(() => undefined)} />
         </View>
       </View>
@@ -560,9 +585,17 @@ function ProgressForm({ course: c, onDone }: { course: LegacyCourse; onDone: () 
   const update = useCourseUpdate();
   const [spot, setSpot] = useState(c.spot ?? '');
   const now = courseProgress(c);
+  const byLessons = !!c.lessons?.length;
   const [pct, setPct] = useState(STEPS.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a), 0));
   const submit = () => {
-    update(c, { spot: spot.trim(), progress: pct, lastAt: new Date().toISOString(), status: pct >= 100 ? 'hecho' : 'curso' });
+    const minute = youtubeRef(c.url) ? parseClock(spot) : null;
+    update(c, {
+      spot: minute === null ? spot.trim() : '',
+      ...(minute === null ? {} : { position: minute }),
+      ...(byLessons ? {} : { progress: pct }),
+      lastAt: new Date().toISOString(),
+      status: !byLessons && pct >= 100 ? 'hecho' : 'curso',
+    });
     onDone();
   };
   return (
@@ -571,9 +604,9 @@ function ProgressForm({ course: c, onDone }: { course: LegacyCourse; onDone: () 
         «{courseName(c)}» se abre en {courseSource(c.url)?.label ?? 'otra página'}, que no le cuenta a Design Your Core cuánto viste. Anótalo aquí y lo verás la próxima vez.
       </T>
       <Field label="Dónde lo dejaste (opcional)" value={spot} onChangeText={setSpot} maxLength={200} placeholder="Lección 12, módulo 3…" />
-      <DotChoices legend="Avance" value={String(pct)} onChange={(v) => setPct(Number(v))} options={STEPS.map((n) => ({ value: String(n), label: `${n} %` }))} />
+{byLessons ? <T v="small" tint="muted">El porcentaje sale de tus lecciones: llevas {now} %. Márcalas en «Unidades».</T> : <DotChoices legend="Avance" value={String(pct)} onChange={(v) => setPct(Number(v))} options={STEPS.map((n) => ({ value: String(n), label: `${n} %` }))} />}
       <View style={{ gap: space[2] }}>
-        <Button label="Guardar avance" onPress={submit} />
+        <Button label="Guardar progreso" onPress={submit} />
         <Button variant="ghost" label="Ahora no" onPress={onDone} />
       </View>
     </ScrollView>

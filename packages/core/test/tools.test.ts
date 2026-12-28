@@ -66,7 +66,7 @@ import { utcDayKey } from '../src/legacy.js';
 describe('herramientas compartidas', () => {
   it('el catálogo tiene todas las secciones, cada una en un grupo, con rutas únicas', () => {
     expect(TOOL_CATALOG).toHaveLength(27);
-    expect(new Set(TOOL_CATALOG.map((t) => t.path)).size).toBe(26);
+    expect(new Set(TOOL_CATALOG.map((t) => t.path)).size).toBe(27);
     for (const t of TOOL_CATALOG) expect(TOOL_GROUPS.map((g) => g.id)).toContain(t.group);
   });
 

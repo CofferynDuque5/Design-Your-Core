@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 /**
  * Reproductor de YouTube (API IFrame) que avisa de dónde va el video: al
- * pausar, al terminar, cada 15 s mientras se ve y al cerrarse.
+ * pausar, al terminar, cada 15 s mientras se ve, al cambiar de pestaña y al
+ * cerrarse. `onTick` avisa más seguido, para la copia de este navegador.
  */
 
 export interface PlaybackState {
@@ -52,31 +53,78 @@ export function loadApi(): Promise<YTNamespace> {
   return loading;
 }
 
+export interface YouTubePlayerHandle {
+  /** Por dónde va ahora mismo; null si aún no se ha reproducido nada. */
+  read: () => PlaybackState | null;
+}
+
+/** Cada cuánto se copia en el navegador y cada cuántas copias se manda a la cuenta. */
+const TICK_MS = 5000;
+const TICKS_PER_SAVE = 3;
 const PLAYING = 1;
 const PAUSED = 2;
 const ENDED = 0;
 
-export function YouTubePlayer({ video, list, start, title, onProgress }: { video: string; list: string; start: number; title: string; onProgress: (s: PlaybackState) => void }) {
+interface Props {
+  video: string;
+  list: string;
+  start: number;
+  title: string;
+  onProgress: (s: PlaybackState) => void;
+  onTick?: (s: PlaybackState) => void;
+}
+
+export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function YouTubePlayer({ video, list, start, title, onProgress, onTick }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const report = useRef(onProgress);
   report.current = onProgress;
+  const tick = useRef(onTick);
+  tick.current = onTick;
+  const readNow = useRef<() => PlaybackState | null>(() => null);
+  useImperativeHandle(ref, () => ({ read: () => readNow.current() }), []);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let player: YTPlayer | null = null;
     let timer: ReturnType<typeof setInterval> | undefined;
     let alive = true;
-    const snapshot = () => {
-      if (!player) return;
+    // Hasta que no se reproduce, YouTube dice que va en 0:00: guardarlo borraría el avance de antes.
+    let played = false;
+    let last = '';
+    const read = (): PlaybackState | null => {
+      if (!player || !played) return null;
       try {
         const duration = player.getDuration();
-        if (!duration) return;
+        if (!duration) return null;
         const playlist = player.getPlaylist();
-        report.current({ position: player.getCurrentTime(), duration, video: player.getVideoData().video_id ?? video, index: Math.max(0, player.getPlaylistIndex() ?? 0), count: playlist?.length ?? 1 });
+        return { position: player.getCurrentTime(), duration, video: player.getVideoData().video_id ?? video, index: Math.max(0, player.getPlaylistIndex() ?? 0), count: playlist?.length ?? 1 };
       } catch {
-        /* el reproductor ya no existe */
+        // El reproductor ya no existe.
+        return null;
       }
     };
+    readNow.current = read;
+    const snapshot = () => {
+      const s = read();
+      if (!s) return;
+      // Salir dispara varios avisos seguidos: el mismo segundo se manda una vez.
+      const key = `${s.video}@${Math.round(s.position)}`;
+      if (key === last) return;
+      last = key;
+      report.current(s);
+    };
+    let ticks = 0;
+    const beat = () => {
+      if (++ticks % TICKS_PER_SAVE === 0) return snapshot();
+      const s = read();
+      if (s) tick.current?.(s);
+    };
+    // Cambiar de pestaña, minimizar, recargar o cerrar por error.
+    const leaving = () => {
+      if (document.visibilityState === 'hidden') snapshot();
+    };
+    document.addEventListener('visibilitychange', leaving);
+    window.addEventListener('pagehide', snapshot);
     loadApi()
       .then((YT) => {
         if (!alive || !host.current) return;
@@ -90,10 +138,13 @@ export function YouTubePlayer({ video, list, start, title, onProgress }: { video
           events: {
             onStateChange: (e: { data: number }) => {
               clearInterval(timer);
-              if (e.data === PLAYING) timer = setInterval(snapshot, 15_000);
+              if (e.data === PLAYING) {
+                played = true;
+                timer = setInterval(beat, TICK_MS);
+              }
               if (e.data === PAUSED || e.data === ENDED) snapshot();
             },
-            onError: () => setError('Este video no se puede ver aquí. Ábrelo en YouTube.'),
+            onError: () => setError('Este video no se puede ver aquí. Ábrelo en YouTube y al volver te preguntamos en qué minuto vas.'),
           },
         });
         const iframe = el.tagName === 'IFRAME' ? el : host.current.querySelector('iframe');
@@ -103,6 +154,8 @@ export function YouTubePlayer({ video, list, start, title, onProgress }: { video
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', leaving);
+      window.removeEventListener('pagehide', snapshot);
       snapshot();
       player?.destroy();
     };
@@ -120,4 +173,4 @@ export function YouTubePlayer({ video, list, start, title, onProgress }: { video
       )}
     </div>
   );
-}
+});

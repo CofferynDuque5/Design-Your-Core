@@ -165,6 +165,8 @@ export function createClient(opts: ClientOptions) {
       key: () => request<{ publicKey: string }>('GET', '/api/push/key'),
       subscribe: (subscription: { endpoint: string; keys: { p256dh: string; auth: string } }) => request<{ ok: true }>('POST', '/api/push/subscription', { subscription }),
       unsubscribe: (endpoint: string) => request<{ ok: true }>('DELETE', '/api/push/subscription', { endpoint }),
+      /** Envía ahora un aviso de prueba a tus navegadores. */
+      test: () => request<{ ok: true; sent: number; failed: number }>('POST', '/api/push/test', {}),
       /** Sustituye las alarmas pendientes por estas (hora exacta en UTC). */
       alarms: (alarms: Array<{ id: string; at: string; title: string; body: string; url: string }>) => request<{ ok: true; count: number }>('PUT', '/api/push/alarms', { alarms }),
     },

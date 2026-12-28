@@ -8,6 +8,8 @@ import { onboard, register, seedLegacy, sessionToken } from './helpers';
 async function expectAccessible(page: Page, screen: string) {
   // Esperar a que terminen las cargas: axe no debe ver esqueletos a medias.
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  // Un aviso a medio aparecer se mide con menos contraste del que tiene al quedarse quieto.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => undefined))));
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   const summary = violations.map((v) => `${v.id} (${v.impact}): ${v.help}\n  ${v.nodes.map((n) => `${n.target.join(' ')} ${n.any[0]?.message ?? ''}`).join('\n  ')}`);
   expect(summary, `${screen}: problemas de accesibilidad`).toEqual([]);

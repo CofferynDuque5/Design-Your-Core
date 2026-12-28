@@ -1,10 +1,11 @@
-import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, activityCount, type ActivityKind, type LessonActivity, unitWord, addUnitPatch, courseUnits, nextUnitNumber, numberedUnit, formatLength, lessonsByUnit, removeUnitPatch, renameUnitPatch, lessonsFromPlaylist, lessonsPatch, nextLesson, normalizeCourseUrl, validCourseUrl, youtubeRef, lessonKind, type CourseLesson, type LegacyCourse } from '@dyc/core';
+import { formatClock, lessonPlaybackPatch, lessonStart, courseResume, currentLesson, ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, activityCount, type ActivityKind, type LessonActivity, unitWord, addUnitPatch, courseUnits, nextUnitNumber, numberedUnit, formatLength, lessonsByUnit, removeUnitPatch, renameUnitPatch, lessonsFromPlaylist, lessonsPatch, normalizeCourseUrl, validCourseUrl, youtubeRef, lessonKind, type CourseLesson, type LegacyCourse } from '@dyc/core';
 import { useIsMutating } from '@tanstack/react-query';
 import { AudioLines, BookOpenText, Bookmark, ChartColumnBig, Check, ClipboardCheck, ExternalLink, FolderPlus, Layers, ListChecks, ListVideo, NotebookPen, Pencil, Play, Plus, Target, Trash2, X, type LucideIcon } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { newId, useLegacyData, useLegacyList, type ChangeOpts } from '../app/legacy';
 import { TextField } from '../components/Form';
-import { YouTubePlayer } from '../components/YouTubePlayer';
+import { CoursePlayer } from '../components/CoursePlayer';
+import { writeDraft } from '../lib/courseDraft';
 import { readYouTubeLength } from '../lib/youtubeLength';
 
 /**
@@ -82,7 +83,7 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
   const nextNumber = nextUnitNumber(units);
   const done = lessons.filter((l) => l.done).length;
   const list = youtubeRef(c.url)?.list;
-  const next = nextLesson(c);
+  const next = currentLesson({ lessons });
   const played = lessons.find((l) => l.id === playing);
   const playedRef = played?.url ? youtubeRef(played.url) : null;
 
@@ -119,21 +120,24 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
   return (
     <div className="stack lessons">
       {playedRef && played && (
-        <div className="stack">
-          <YouTubePlayer
-            key={played.id}
-            video={playedRef.video}
-            list=""
-            start={playedRef.start}
-            title={played.title}
-            onProgress={(s) => {
-              // Al terminar el video, la lección queda vista sola.
-              const l = current().find((x) => x.id === played.id);
-              if (l && !l.done && s.duration && s.position / s.duration >= 0.97) toggle(played.id, true, { undo: false });
-            }}
-          />
-          <p className="small muted">Al terminar el video, la lección se marca como vista.</p>
-        </div>
+        <CoursePlayer
+          key={played.id}
+          video={playedRef.video}
+          list=""
+          start={lessonStart(played, playedRef.start)}
+          title={played.title}
+          url={played.url!}
+          hint={`${played.position ? `«${played.title}» sigue desde ${formatClock(played.position)}. ` : ''}Se guarda solo al pausar o salir. Al terminar el video, la lección se marca como vista.`}
+          onDraft={(s) => writeDraft({ ...s, course: c.id, lesson: played.id, at: new Date().toISOString() })}
+          onSave={(s) => {
+            // La lección se pudo quitar mientras se veía.
+            if (!current().some((x) => x.id === played.id)) return courseResume(now());
+            apply(lessonPlaybackPatch(now(), played.id, s), { undo: false });
+            const l = current().find((x) => x.id === played.id)!;
+            return l.done && !l.position ? `«${l.title}» vista` : `«${l.title}» en ${formatClock(l.position ?? 0)}`;
+          }}
+          onAway={() => undefined}
+        />
       )}
       <p className="small muted" role="status">
         {status ??
@@ -240,6 +244,7 @@ export function CourseLessons({ course, update }: { course: LegacyCourse; update
                     <span>
                       {l.title}
                       {l.seconds ? <span className="small muted"> · {formatLength(l.seconds)}</span> : null}
+                      {l.position && !l.done ? <span className="small lessons__at"> · vas en {formatClock(l.position)}</span> : null}
                       {l.activities?.length ? (
                         <span className="small muted lessons__acts">
                           {' · '}

@@ -1,3 +1,4 @@
+import type { PushSender } from '../src/lib/webPush.js';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
@@ -42,9 +43,9 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
   };
 }
 
-export function makeApp(opts: { config?: Partial<Config>; mailer?: ReturnType<typeof fakeMailer>; strict?: number; general?: number } = {}) {
+export function makeApp(opts: { config?: Partial<Config>; mailer?: ReturnType<typeof fakeMailer>; strict?: number; general?: number; sendPush?: PushSender } = {}) {
   const mailer = opts.mailer ?? fakeMailer();
-  const app = createApp({ db, config: testConfig(opts.config), mailer, limits: { general: opts.general ?? 10_000, strict: opts.strict ?? 10_000 } });
+  const app = createApp({ db, config: testConfig(opts.config), mailer, ...(opts.sendPush ? { sendPush: opts.sendPush } : {}), limits: { general: opts.general ?? 10_000, strict: opts.strict ?? 10_000 } });
   return { app, mailer, api: request(app) };
 }
 

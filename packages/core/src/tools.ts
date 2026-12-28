@@ -1191,8 +1191,10 @@ export function courseResume(c: LegacyCourse): string {
   if (c.status === 'hecho') return 'Terminado';
   if (c.lessons?.length) {
     const done = c.lessons.filter((l) => l.done).length;
-    const next = nextLesson(c);
-    return `${done} de ${c.lessons.length} lecciones${next && done ? ` · sigue «${next.title}»` : ''}`;
+    const next = currentLesson(c);
+    const at = next?.position ? ` en ${formatClock(next.position)}` : '';
+    const spot = c.spot?.trim() ? ` · ${c.spot.trim()}` : '';
+    return `${done} de ${c.lessons.length} lecciones${next && (done || at) ? ` · sigue «${next.title}»${at}` : ''}${spot}`;
   }
   const parts: string[] = [];
   if (c.spot?.trim()) parts.push(c.spot.trim());
@@ -1202,15 +1204,54 @@ export function courseResume(c: LegacyCourse): string {
   return parts.join(' · ');
 }
 
+/** Dónde va un reproductor: segundo, duración y, en una lista, qué video. */
+export interface PlaybackAt {
+  position: number;
+  duration: number;
+  video?: string;
+  index?: number;
+  count?: number;
+}
+
+/** Desde qué parte del video se da por visto. */
+const SEEN = 0.97;
+
+/** Lo que se guarda al ver el video de una lección: por dónde va y, al llegar al final, vista. */
+export function lessonPlaybackPatch(c: LegacyCourse, lessonId: string, at: PlaybackAt, now = new Date()): Partial<LegacyCourse> {
+  const position = Math.max(0, Math.round(at.position));
+  const duration = Math.max(0, Math.round(at.duration));
+  const seen = duration > 0 && position / duration >= SEEN;
+  const lessons = (c.lessons ?? []).map((l) =>
+    l.id === lessonId ? { ...l, position: seen ? 0 : position, ...(duration ? { seconds: duration } : {}), done: !!l.done || seen, lastAt: now.toISOString() } : l,
+  );
+  const patch = lessonsPatch(c, lessons, now);
+  return { ...patch, status: patch.status === 'pendiente' ? 'curso' : patch.status, lastAt: now.toISOString() };
+}
+
+/** Desde qué segundo sigue una lección (unos segundos antes, para retomar el hilo). */
+export const lessonStart = (l: Pick<CourseLesson, 'position' | 'done'>, fallback = 0): number => (l.position ? Math.max(0, l.position - 3) : fallback);
+
+/** «12:05», «1:02:05», «min 12:05» → segundos; si no es una hora del video, null. */
+export function parseClock(v: string): number | null {
+  const m = /^\s*(?:(?:min(?:uto)?s?\.?|en)\s+)?(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)\s*$/i.exec(v);
+  return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+}
+
 /** Lo que se guarda al pausar o cerrar el video. */
-export function coursePlaybackPatch(c: LegacyCourse, at: { position: number; duration: number; video?: string; index?: number; count?: number }, now = new Date()): Partial<LegacyCourse> {
+export function coursePlaybackPatch(c: LegacyCourse, at: PlaybackAt, now = new Date()): Partial<LegacyCourse> {
   const position = Math.max(0, Math.round(at.position));
   const duration = Math.max(0, Math.round(at.duration));
   const one = duration ? position / duration : 0;
   const count = at.count && at.count > 1 ? at.count : 1;
   const index = count > 1 ? Math.max(0, Math.min(count - 1, at.index ?? 0)) : 0;
   const progress = Math.round(Math.min(1, (index + one) / count) * 100);
-  const finished = count === 1 ? one >= 0.97 : index === count - 1 && one >= 0.97;
+  const finished = count === 1 ? one >= SEEN : index === count - 1 && one >= SEEN;
+  // Con lecciones, el avance del curso son las lecciones: se anota en la que tiene ese video.
+  if (c.lessons?.length) {
+    const lesson = at.video ? c.lessons.find((l) => l.url && youtubeRef(l.url)?.video === at.video) : undefined;
+    const patch = lesson ? lessonPlaybackPatch(c, lesson.id, at, now) : { lastAt: now.toISOString(), status: c.status === 'pendiente' ? ('curso' as const) : c.status };
+    return { ...patch, position, duration, ...(at.video && /^[\w-]{6,20}$/.test(at.video) ? { video: at.video } : {}) };
+  }
   return {
     position,
     duration,
@@ -1232,6 +1273,12 @@ export function lessonKind(l: Pick<CourseLesson, 'kind' | 'url'>): ActivityKind 
 }
 
 export const nextLesson = (c: Pick<LegacyCourse, 'lessons'>): CourseLesson | undefined => c.lessons?.find((l) => !l.done);
+
+/** Por dónde va: la lección que se quedó a medias más reciente o, si no hay, la primera sin ver. */
+export function currentLesson(c: Pick<LegacyCourse, 'lessons'>): CourseLesson | undefined {
+  const half = (c.lessons ?? []).filter((l) => !l.done && l.position);
+  return half.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))[0] ?? nextLesson(c);
+}
 
 /** Lecciones por unidad, en el orden en que aparece cada una (las sin unidad, donde caigan). */
 export function lessonsByUnit(lessons: CourseLesson[], units: string[] = []): Array<{ unit: string; items: CourseLesson[] }> {

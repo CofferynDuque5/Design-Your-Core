@@ -59,6 +59,25 @@ export const sendWebPush: PushSender = async (sub, payload, keys) => {
   }
 };
 
+/** Envía un aviso a todos los navegadores de una persona. Los que ya no existen se borran. */
+export async function pushToUser(db: Db, userId: string, payload: PushPayload, send: PushSender = sendWebPush): Promise<{ sent: number; failed: number }> {
+  const keys = await vapidKeys(db);
+  const subs = await db.rows<PushSubscriptionRow>('SELECT "endpoint", "p256dh", "auth" FROM "WebPushSubscription" WHERE "userId" = $1', [userId]);
+  let sent = 0;
+  let failed = 0;
+  for (const s of subs) {
+    try {
+      const ok = await send(s, payload, keys);
+      if (ok) sent++;
+      else await db.exec('DELETE FROM "WebPushSubscription" WHERE "endpoint" = $1', [s.endpoint]);
+    } catch (e) {
+      failed++;
+      console.error('[core-cloud] aviso web no enviado:', e instanceof Error ? e.message : e);
+    }
+  }
+  return { sent, failed };
+}
+
 /** Una alarma que llega tarde más de esto ya no se envía (el servidor estuvo apagado). */
 const LATE_MS = 15 * 60_000;
 
@@ -76,20 +95,8 @@ export async function sendDueAlarms(db: Db, send: PushSender = sendWebPush, now 
     [now, new Date(now.getTime() - LATE_MS)],
   );
   if (!due.length) return 0;
-  const keys = await vapidKeys(db);
   let sent = 0;
-  for (const a of due) {
-    const subs = await db.rows<PushSubscriptionRow>('SELECT "endpoint", "p256dh", "auth" FROM "WebPushSubscription" WHERE "userId" = $1', [a.userId]);
-    for (const s of subs) {
-      try {
-        const ok = await send(s, { title: a.title, body: a.body, url: a.url, tag: a.id }, keys);
-        if (ok) sent++;
-        else await db.exec('DELETE FROM "WebPushSubscription" WHERE "endpoint" = $1', [s.endpoint]);
-      } catch (e) {
-        console.error('[core-cloud] aviso web no enviado:', e instanceof Error ? e.message : e);
-      }
-    }
-  }
+  for (const a of due) sent += (await pushToUser(db, a.userId, { title: a.title, body: a.body, url: a.url, tag: a.id }, send)).sent;
   // Limpieza: lo enviado o vencido hace más de un día.
   await db.exec('DELETE FROM "WebPushAlarm" WHERE "at" < $1', [new Date(now.getTime() - 86_400_000)]);
   return sent;
@@ -109,6 +116,8 @@ export function startAlarmScheduler(db: Db, send: PushSender = sendWebPush): () 
       running = false;
     }
   };
+  // Al arrancar también: el hosting duerme la app si nadie la usa, y al despertar puede haber avisos esperando.
+  void tick();
   const t = setInterval(() => void tick(), 30_000);
   t.unref();
   return () => clearInterval(t);

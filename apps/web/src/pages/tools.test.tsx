@@ -460,9 +460,24 @@ describe('Cursos: progreso y horario', () => {
     const dialog = screen.getByRole('dialog', { name: 'Inglés básico' });
     await waitFor(() => expect(opts?.videoId).toBe('abcdefghijk'));
     expect(opts!.playerVars.start).toBe(597);
+    // Sin darle a reproducir no se guarda nada (YouTube diría 0:00 y se perdería el avance).
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar progreso' }));
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    expect(within(dialog).getByText(/Dale a reproducir primero/)).toBeInTheDocument();
+    expect(writes(api)).toHaveLength(0);
+    act(() => opts!.events.onStateChange({ data: 1 }));
     act(() => opts!.events.onStateChange({ data: 2 }));
     await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', path: '/api/v2/modules/courses/yt1', body: { position: 1200, duration: 2400, progress: 50, status: 'curso' } }));
-    expect(within(dialog).getByText('Guardado: Vas en 20:00 de 40:00.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/Guardado solo a las .*: vas en 20:00 de 40:00\./);
+    // El botón guarda en el momento.
+    player.getCurrentTime = () => 1300;
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar progreso' }));
+    await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ body: { position: 1300 } }));
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/Progreso guardado a las .*: vas en 21:40 de 40:00\./);
+    // Cerrar la pestaña por error también guarda.
+    player.getCurrentTime = () => 1400;
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ body: { position: 1400 } }));
     expect(within(dialog).getByRole('link', { name: /Abrir en YouTube/ })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=abcdefghijk');
   });
 
@@ -481,9 +496,70 @@ describe('Cursos: progreso y horario', () => {
     const dialog = await screen.findByRole('dialog', { name: '¿Hasta dónde llegaste?' });
     await userEvent.type(within(dialog).getByLabelText('Dónde lo dejaste (opcional)'), 'Lección 12');
     fireEvent.change(within(dialog).getByLabelText(/Avance/), { target: { value: '40' } });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar avance' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar progreso' }));
     expect(writes(api).at(-1)).toMatchObject({ method: 'PATCH', body: { spot: 'Lección 12', progress: 40, status: 'curso' } });
     expect(await screen.findByText('Lección 12 · 40 %')).toBeInTheDocument();
+  });
+
+  it('recupera el avance que se quedó en este navegador, sin pisar uno más nuevo', async () => {
+    localStorage.setItem(
+      'dyc-avance-cursos',
+      JSON.stringify([
+        { course: 'yt1', position: 900, duration: 2400, video: 'abcdefghijk', index: 0, count: 1, at: '2026-12-20T10:00:00.000Z' },
+        { course: 'yt2', position: 60, duration: 2400, video: 'bbbbbbbbbbb', index: 0, count: 1, at: '2026-12-20T10:00:00.000Z' },
+      ]),
+    );
+    const base = { topic: 'Inglés', status: 'curso', notes: '', duration: 2400 };
+    const api = withApi({}, (doc) => {
+      doc.courses = [
+        { ...base, id: 'yt1', title: 'Se cerró de golpe', url: 'https://youtu.be/abcdefghijk', position: 600, progress: 25, lastAt: '2026-12-20T09:50:00.000Z' },
+        { ...base, id: 'yt2', title: 'Visto en el teléfono', url: 'https://youtu.be/bbbbbbbbbbb', position: 1200, progress: 50, lastAt: '2026-12-21T09:00:00.000Z' },
+      ];
+    });
+    renderAt('/cursos');
+    expect(await screen.findByText('Vas en 15:00 de 40:00')).toBeInTheDocument();
+    expect(screen.getByText('Vas en 20:00 de 40:00')).toBeInTheDocument();
+    await waitFor(() => expect(writes(api)).toHaveLength(1));
+    expect(writes(api)[0]).toMatchObject({ path: '/api/v2/modules/courses/yt1', body: { position: 900, lastAt: '2026-12-20T10:00:00.000Z' } });
+    localStorage.removeItem('dyc-avance-cursos');
+  });
+
+  it('el video de una lección guarda su minuto y sigue desde ahí', async () => {
+    const api = withApi({}, (doc) => {
+      doc.courses = [{ id: 'c', topic: 'React', title: 'React', url: '', status: 'pendiente', notes: '', lessons: [{ id: 'l1', title: 'Hooks', url: 'https://youtu.be/abcdefghijk', position: 100, lastAt: '2026-12-20T10:00:00.000Z' }, { id: 'l2', title: 'Redux' }] }];
+    });
+    let opts: { playerVars: { start: number }; events: { onStateChange: (e: { data: number }) => void } } | undefined;
+    (window as { YT?: unknown }).YT = {
+      Player: function (_el: HTMLElement, o: typeof opts) {
+        opts = o;
+        return { getCurrentTime: () => 245, getDuration: () => 600, getVideoData: () => ({ video_id: 'abcdefghijk' }), getPlaylist: () => null, getPlaylistIndex: () => -1, destroy: vi.fn() };
+      },
+    };
+    renderAt('/cursos');
+    expect(await screen.findByText('0 de 2 lecciones · sigue «Hooks» en 1:40')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Unidades y lecciones de «React»/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ver «Hooks» aquí' }));
+    await waitFor(() => expect(opts?.playerVars.start).toBe(97));
+    act(() => opts!.events.onStateChange({ data: 1 }));
+    act(() => opts!.events.onStateChange({ data: 2 }));
+    await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ body: { status: 'curso', lessons: [{ id: 'l1', position: 245, done: false }, { id: 'l2' }] } }));
+    expect(await screen.findByText(/vas en 4:05/)).toBeInTheDocument();
+  });
+
+  it('un curso abierto en otra página se recuerda aunque se cierre la pestaña', async () => {
+    localStorage.setItem('dyc-curso-abierto', JSON.stringify({ id: 'ud1', at: Date.now() }));
+    const api = withApi({}, (doc) => {
+      doc.courses = [{ id: 'ud1', topic: 'Inglés', title: 'Gramática', url: 'https://www.udemy.com/course/gramatica/', status: 'curso', notes: '' }];
+    });
+    renderAt('/cursos');
+    const bar = await screen.findByRole('region', { name: 'Curso abierto' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Guardar progreso' }));
+    const dialog = screen.getByRole('dialog', { name: '¿Hasta dónde llegaste?' });
+    fireEvent.change(within(dialog).getByLabelText(/Avance/), { target: { value: '30' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar progreso' }));
+    await waitFor(() => expect(writes(api).at(-1)).toMatchObject({ body: { progress: 30 } }));
+    expect(screen.queryByRole('region', { name: 'Curso abierto' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('dyc-curso-abierto')).toBeNull();
   });
 
   it('agrega el curso al horario los días elegidos y desde el Horario se abre', async () => {

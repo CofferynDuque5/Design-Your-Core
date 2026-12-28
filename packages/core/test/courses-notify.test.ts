@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { legacyItemSchemas, legacyPatchSchemas, type LegacyCourse, type LegacyData } from '../src/legacy.js';
 import { DEFAULT_NOTIFY, notificationPlan, parseLooseTime, parseNotifyPrefs } from '../src/notify.js';
-import { courseProgress, courseResume, coursePlaybackPatch, formatClock, youtubeRef } from '../src/tools.js';
+import { courseProgress, courseResume, coursePlaybackPatch, formatClock, lessonPlaybackPatch, lessonStart, parseClock, youtubeRef } from '../src/tools.js';
 
 const course = (over: Partial<LegacyCourse> = {}): LegacyCourse => ({ id: 'c1', topic: 'Inglés', title: 'Inglés básico', url: 'https://www.youtube.com/watch?v=abcdefghijk', status: 'pendiente', notes: '', ...over });
 
@@ -27,6 +27,28 @@ describe('progreso de los cursos', () => {
     expect(courseResume(course({ spot: 'Lección 12', progress: 40 }))).toBe('Lección 12 · 40 %');
     expect(courseProgress(course({ status: 'hecho' }))).toBe(100);
     expect(formatClock(3725)).toBe('1:02:05');
+  });
+
+  it('en un curso con lecciones guarda el minuto de cada lección y dice por dónde sigues', () => {
+    const now = new Date('2026-12-28T10:00:00.000Z');
+    const c = course({ lessons: [{ id: 'l1', title: 'Saludos', url: 'https://youtu.be/aaaaaaaaaaa', done: true }, { id: 'l2', title: 'Verbos', url: 'https://youtu.be/bbbbbbbbbbb' }, { id: 'l3', title: 'Repaso' }] });
+    const p = lessonPlaybackPatch(c, 'l2', { position: 300.4, duration: 900 }, now);
+    expect(p).toMatchObject({ status: 'curso', progress: 33, lastAt: now.toISOString() });
+    expect(p.lessons?.[1]).toMatchObject({ position: 300, seconds: 900, done: false });
+    expect(legacyPatchSchemas.courses.safeParse(p).success).toBe(true);
+    const half = { ...c, ...p } as LegacyCourse;
+    expect(courseResume(half)).toBe('1 de 3 lecciones · sigue «Verbos» en 5:00');
+    expect(lessonStart(half.lessons![1])).toBe(297);
+    // Al llegar al final queda vista y la siguiente vez empieza desde el principio.
+    expect(lessonPlaybackPatch(half, 'l2', { position: 895, duration: 900 }, now).lessons?.[1]).toMatchObject({ done: true, position: 0 });
+    // El video del curso, si es una de las lecciones, también cuenta para ella.
+    expect(coursePlaybackPatch(c, { position: 60, duration: 900, video: 'bbbbbbbbbbb', index: 1, count: 3 }, now)).toMatchObject({ position: 60, video: 'bbbbbbbbbbb', progress: 33, lessons: [{}, { position: 60 }, {}] });
+  });
+
+  it('entiende el minuto escrito a mano', () => {
+    expect(parseClock('12:05')).toBe(725);
+    expect(parseClock('Minuto 1:02:05')).toBe(3725);
+    expect(parseClock('Lección 12')).toBeNull();
   });
 
   it('acepta cursos y clases sin los campos nuevos y valida los nuevos', () => {
@@ -63,7 +85,11 @@ describe('avisos del teléfono', () => {
 
   it('programa clases (antes de empezar), cursos del horario, recordatorios y tareas de hoy', () => {
     const plan = notificationPlan(data, { ...DEFAULT_NOTIFY, enabled: true, meals: false, water: false, cheers: false }, now);
-    expect(plan.map((p) => p.id)).toEqual(['task-t1', 'class-k1', 'class-k2', 'class-k3', 'rem-r1']);
+    expect(plan.map((p) => p.id)).toEqual(['task-t1', 'class-k1', 'class-k2', 'class-k3', 'rem-r1', 'class-start-k1', 'class-start-k2', 'class-start-k3', 'class-end-k3']);
+    expect(plan.find((p) => p.id === 'class-start-k3')).toMatchObject({ title: 'Empieza ahora: Inglés básico', url: '/cursos?abrir=c1', trigger: { kind: 'weekly', weekday: 3, hour: 18, minute: 0 } });
+    expect(plan.find((p) => p.id === 'class-end-k3')).toMatchObject({ url: '/cursos?guardar=c1', trigger: { kind: 'weekly', weekday: 3, hour: 19, minute: 0 } });
+    // Avisando «a la hora», el de antes y el de empezar serían el mismo.
+    expect(notificationPlan(data, { ...DEFAULT_NOTIFY, enabled: true, classLead: 0, classEnd: false, tasks: false, reminders: false, meals: false, water: false, cheers: false }, now).map((p) => p.id)).toEqual(['class-k1', 'class-k2', 'class-k3']);
     expect(plan.find((p) => p.id === 'class-k1')).toMatchObject({ title: 'Física en 10 min', body: 'De 08:05 a 09:00 · B-3', trigger: { kind: 'weekly', weekday: 1, hour: 7, minute: 55 } });
     // 10 minutos antes de las 00:05 del lunes es el domingo.
     expect(plan.find((p) => p.id === 'class-k2')?.trigger).toEqual({ kind: 'weekly', weekday: 7, hour: 23, minute: 55 });

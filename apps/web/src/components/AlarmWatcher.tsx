@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useLegacyData } from '../app/legacy';
 import { useToast } from '../app/toast';
-import { onAlarmPrefs, playAlarm, pushSupported, readAlarmPrefs, syncServerAlarms, unlockAudio, upcomingAlarms } from '../lib/alarms';
+import { enablePush, onAlarmPrefs, playAlarm, pushSupported, readAlarmPrefs, syncServerAlarms, unlockAudio, upcomingAlarms } from '../lib/alarms';
 
 /** Una alarma que el panel encontró con más retraso que esto ya no suena (estuvo cerrado o dormido). */
 const LATE_MS = 2 * 60_000;
@@ -31,14 +31,18 @@ export function AlarmWatcher() {
   useEffect(() => {
     if (!pushSupported() || Notification.permission !== 'granted') return setPushOn(false);
     let alive = true;
-    void navigator.serviceWorker.getRegistration().then(async (reg) => {
-      const sub = await reg?.pushManager.getSubscription();
-      if (alive) setPushOn(!!sub);
-    });
+    // Se renueva en cada visita: la suscripción se pierde si el navegador la caduca o si cambia el servidor.
+    void (async () => {
+      if (!(await navigator.serviceWorker.getRegistration())) return false;
+      if (prefs.enabled) return (await enablePush()) === 'on';
+      return !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription());
+    })()
+      .catch(() => false)
+      .then((on) => alive && setPushOn(on));
     return () => {
       alive = false;
     };
-  }, [prefs]);
+  }, [prefs.enabled]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `minute` hace que la lista avance con el tiempo.
   const alarms = useMemo(() => (legacy.data ? upcomingAlarms(data, prefs) : []), [data, prefs, minute, legacy.data]);
@@ -56,7 +60,7 @@ export function AlarmWatcher() {
     (a: Pick<AlarmAt, 'id' | 'title' | 'body' | 'url'>) => {
       if (rung.current.has(a.id)) return;
       rung.current.add(a.id);
-      // Comidas, agua y mensajes positivos: un aviso suave, sin alarma larga.
+      // Comidas, agua, mensajes positivos: un aviso suave, sin alarma larga.
       const gentle = /^(meal|water|cheer)-/.test(a.id);
       if (gentle && document.visibilityState === 'visible') {
         stop.current?.();
@@ -66,12 +70,14 @@ export function AlarmWatcher() {
       }
       if (document.visibilityState === 'visible') {
         stop.current?.();
-        stop.current = playAlarm(60);
+        // Al terminar la hora solo suena un momento; el aviso se queda hasta que lo cierres.
+        stop.current = playAlarm(a.id.startsWith('class-end-') ? 2 : 60);
         setRinging(a);
         return;
       }
-      // Pestaña en segundo plano: si el servidor no avisa, avisa el propio panel.
-      if (pushOn || !('Notification' in window) || Notification.permission !== 'granted') return;
+      // Pestaña en segundo plano o minimizada: avisa siempre el propio panel, sin confiar solo en el
+      // servidor (el hosting lo duerme). Si llega también el suyo, lleva la misma marca y no se duplica.
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
       stop.current?.();
       stop.current = playAlarm(15);
       const opts: NotificationOptions = { body: a.body, tag: a.id, requireInteraction: true, icon: '/icon-192.png', data: { url: a.url } };
@@ -82,7 +88,7 @@ export function AlarmWatcher() {
         })
         .catch(() => undefined);
     },
-    [pushOn, toast],
+    [toast],
   );
 
   // Cada 10 s: ¿llegó la hora de alguna?
@@ -151,7 +157,7 @@ export function AlarmWatcher() {
           Detener
         </button>
         <Link className="btn btn--secondary" to={ringing.url} onClick={dismiss}>
-          Ver
+          {ringing.id.startsWith('class-end-') ? 'Guardar progreso' : ringing.id.startsWith('class-') && ringing.url.startsWith('/cursos') ? 'Abrir el curso' : 'Ver'}
         </Link>
       </div>
     </div>

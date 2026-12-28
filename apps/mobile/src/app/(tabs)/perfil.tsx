@@ -331,6 +331,8 @@ function ToolNotifySection() {
               </View>
             </View>
           )}
+          {prefs.classes && prefs.classLead > 0 && <ToggleRow label="Avisarme también justo al empezar" value={prefs.classStart} disabled={busy} onChange={(classStart) => apply({ ...prefs, classStart })} />}
+          {prefs.classes && <ToggleRow label="Al terminar un curso, recordarme guardar el progreso" value={prefs.classEnd} disabled={busy} onChange={(classEnd) => apply({ ...prefs, classEnd })} />}
           <ToggleRow label="Recordatorios del Calendario" value={prefs.reminders} disabled={busy} onChange={(reminders) => apply({ ...prefs, reminders })} />
           <ToggleRow label="Tareas de la Agenda con aviso" value={prefs.tasks} disabled={busy} onChange={(tasks) => apply({ ...prefs, tasks })} />
           <ToggleRow label="Rutinas y cuidados de mascotas" value={prefs.routines} disabled={busy} onChange={(routines) => apply({ ...prefs, routines })} />

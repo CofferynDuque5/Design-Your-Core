@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { newId, useLegacyData, useLegacyList, useModule } from '../app/legacy';
 import { PageHeader } from '../components/AppShell';
+import { AlarmPrompt } from '../components/AlarmPrompt';
 import { SearchBox } from '../components/SearchBox';
 import { Dialog } from '../components/Dialog';
 import { ColorPicker, SelectField, TextField } from '../components/Form';
@@ -74,6 +75,7 @@ export function Schedule() {
           {classes.length === 0 && (
             <EmptyState title="Tu horario está vacío">Añade tus clases con «Nueva clase»: se repiten cada semana en el mismo día y hora.</EmptyState>
           )}
+          {classes.length > 0 && <AlarmPrompt />}
           {classes.length > 0 && <SearchBox label="Buscar en tu horario" value={q} onChange={setQ} placeholder="Buscar una clase, aula o día…" count={shown.length} />}
           {next && !q.trim() && (
             <section className="card card--accent next-class" aria-labelledby="next-class-title" style={{ ['--c' as string]: next.c.color }}>

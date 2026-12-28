@@ -9,6 +9,7 @@ import type { Config } from './config.js';
 import type { Db } from './db/db.js';
 import type { Mailer } from './lib/mailer.js';
 import { isLocalOrigin, isTrustedOrigin } from './lib/origins.js';
+import type { PushSender } from './lib/webPush.js';
 import { databaseProblem } from './lib/safeMode.js';
 import { authRoutes } from './routes/auth.js';
 import { imageRoutes } from './routes/images.js';
@@ -34,12 +35,16 @@ export interface AppDeps {
   webRoot?: string;
   /** Cómo se descargan páginas de cursos (las pruebas lo cambian). */
   fetchPage?: FetchPage;
+  /** Cómo se envían los avisos web (las pruebas lo cambian). */
+  sendPush?: PushSender;
 }
 
-export function createApp({ db, config, mailer, limits = { general: 5000, strict: 20 }, webRoot, fetchPage = fetchPublicPage }: AppDeps) {
+export function createApp({ db, config, mailer, limits = { general: 5000, strict: 20 }, webRoot, fetchPage = fetchPublicPage, sendPush }: AppDeps) {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(helmet());
+  // YouTube no deja ver un video dentro de otra página si no sabe qué página es (error 153):
+  // el «no-referrer» de helmet se lo ocultaba. Así solo recibe el dominio, nunca la ruta.
+  app.use(helmet({ referrerPolicy: { policy: 'strict-origin-when-cross-origin' } }));
   // Comprime las respuestas (JSON de sincronización, la web): el documento de una
   // cuenta con miles de cursos pasa de varios MB a una fracción.
   app.use(compression({ threshold: 1024 }));
@@ -117,10 +122,12 @@ export function createApp({ db, config, mailer, limits = { general: 5000, strict
       res.status(503).json({ ok: false, service: 'core-cloud', error: databaseProblem(e) ?? 'La base de datos devolvió un error. Revisa DATABASE_URL.' });
     }
   });
+  // El aviso de prueba sale hacia fuera: con límite propio.
+  const testLimit = rateLimit({ windowMs: window, max: 20, keyGenerator: who, standardHeaders: true, legacyHeaders: false, message: { error: 'Demasiadas pruebas seguidas. Espera unos minutos.' } });
   app.use('/api', authRoutes({ db, auth, mailer, config, strict }));
   app.use('/api', syncRoutes({ db, requireAuth }));
   app.use('/api', imageRoutes({ db, requireAuth }));
-  app.use('/api', pushRoutes({ db, requireAuth }));
+  app.use('/api', pushRoutes({ db, requireAuth, strict: testLimit, send: sendPush }));
   app.use('/api', partnerRoutes({ db, requireAuth, strict, mailer, config }));
   app.use('/api/v2', v2Routes({ db, auth, requireAuth, strict }));
   app.use('/api/v2', paymentRoutes({ db, requireAuth, strict, config }));

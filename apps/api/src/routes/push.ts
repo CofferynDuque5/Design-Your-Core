@@ -3,7 +3,7 @@ import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db/db.js';
 import { ah } from '../lib/http.js';
-import { vapidKeys } from '../lib/webPush.js';
+import { pushToUser, sendWebPush, vapidKeys, type PushSender } from '../lib/webPush.js';
 
 const subscription = z.object({
   endpoint: z.string().url().max(2000).refine((u) => u.startsWith('https://'), 'endpoint debe ser https'),
@@ -24,7 +24,7 @@ const alarms = z.array(alarm).max(ALARM_MAX);
  * panel sube sus próximas alarmas (con la hora de quien lo usa); el servidor
  * las envía a su hora (lib/webPush.ts).
  */
-export function pushRoutes({ db, requireAuth }: { db: Db; requireAuth: RequestHandler }): Router {
+export function pushRoutes({ db, requireAuth, strict, send = sendWebPush }: { db: Db; requireAuth: RequestHandler; strict: RequestHandler; send?: PushSender }): Router {
   const r = Router();
 
   r.get('/push/key', ah(async (_req, res) => {
@@ -50,6 +50,12 @@ export function pushRoutes({ db, requireAuth }: { db: Db; requireAuth: RequestHa
     res.json({ ok: true });
   }));
 
+  /** Envía ahora un aviso de prueba a los navegadores de esta persona, por el mismo camino que los de verdad. */
+  r.post('/push/test', requireAuth, strict, ah(async (req, res) => {
+    const out = await pushToUser(db, req.userId as string, { title: 'Los avisos funcionan', body: 'Así te avisaremos cuando empiece tu curso, aunque el panel esté cerrado.', url: '/horario', tag: 'dyc-prueba' }, send);
+    res.json({ ok: true, ...out });
+  }));
+
   /** Sustituye las alarmas pendientes de esta persona por las que manda el panel. */
   r.put('/push/alarms', requireAuth, ah(async (req, res) => {
     const parsed = alarms.safeParse(req.body?.alarms);
@@ -58,13 +64,15 @@ export function pushRoutes({ db, requireAuth }: { db: Db; requireAuth: RequestHa
     const list = parsed.data.filter((a) => Date.parse(a.at) > Date.now());
     await db.tx(async (tx) => {
       await tx.exec('DELETE FROM "WebPushAlarm" WHERE "userId" = $1 AND "sentAt" IS NULL', [userId]);
-      for (const a of list) {
+      // Todas en una sola consulta: con dos semanas de avisos serían cientos de viajes a la base.
+      if (list.length)
         await tx.exec(
-          `INSERT INTO "WebPushAlarm" ("userId", "id", "at", "title", "body", "url") VALUES ($1, $2, $3, $4, $5, $6)
+          `INSERT INTO "WebPushAlarm" ("userId", "id", "at", "title", "body", "url")
+           SELECT $1, x.id, x.at, x.title, x.body, x.url
+             FROM jsonb_to_recordset($2::jsonb) AS x(id text, at timestamptz, title text, body text, url text)
            ON CONFLICT ("userId", "id") DO NOTHING`,
-          [userId, a.id, new Date(a.at), a.title, a.body, a.url],
+          [userId, JSON.stringify(list)],
         );
-      }
     });
     res.json({ ok: true, count: list.length });
   }));

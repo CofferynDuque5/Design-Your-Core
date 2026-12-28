@@ -1,5 +1,7 @@
 import {
   matchesSearch,
+  formatClock,
+  parseClock,
   LENGTH_UNITS,
   lengthFromParts,
   lengthParts,
@@ -47,7 +49,7 @@ import {
   type CourseStatus,
   type LegacyCourse,
 } from '@dyc/core';
-import { CalendarClock, CalendarPlus, CopyCheck, Languages, ExternalLink, Gauge, GraduationCap, Link2, ListChecks, MonitorPlay, Pencil, Play, Plus } from 'lucide-react';
+import { CalendarClock, CalendarPlus, CopyCheck, Languages, ExternalLink, Gauge, GraduationCap, Link2, ListChecks, MonitorPlay, Pencil, Play, Plus, Save, X } from 'lucide-react';
 import { CourseLessons } from './CourseLessons';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -61,7 +63,9 @@ import { ChipChoice, OptionPicker } from '../components/OptionPicker';
 import { EmptyState, ErrorState, Loading } from '../components/States';
 import { FormActions, WeekdayPicker, RemoveButton } from '../components/ToolParts';
 import { useToast } from '../app/toast';
-import { YouTubePlayer } from '../components/YouTubePlayer';
+import { CoursePlayer } from '../components/CoursePlayer';
+import { AlarmPrompt } from '../components/AlarmPrompt';
+import { draftPatch, readDrafts, readOpenCourse, writeDraft, writeOpenCourse } from '../lib/courseDraft';
 import { readYouTubeLength } from '../lib/youtubeLength';
 import { plural } from '../lib/format';
 
@@ -107,6 +111,16 @@ export function Courses() {
   const [params, setParams] = useSearchParams();
   // Volver de otra pestaña después de abrir un curso de Udemy, Coursera…: pregunta hasta dónde llegaste.
   const away = useRef<string | null>(null);
+  // Se recuerda aunque se cierre la pestaña: al volver sigue a mano «Guardar progreso».
+  const [openElsewhere, setOpenElsewhere] = useState(readOpenCourse);
+  const rememberOpen = (id: string | null) => {
+    writeOpenCourse(id);
+    setOpenElsewhere(id);
+  };
+  const leaveFor = (id: string) => {
+    away.current = id;
+    rememberOpen(id);
+  };
   useEffect(() => {
     const back = () => {
       if (document.visibilityState === 'visible' && away.current) {
@@ -123,6 +137,13 @@ export function Courses() {
   }, []);
   // «/cursos?abrir=<id>» (desde el Horario o un aviso): abre el curso.
   const toOpen = params.get('abrir');
+  // «/cursos?guardar=<id>» (el aviso de que terminó la hora): anota hasta dónde llegó.
+  const toSave = params.get('guardar');
+  useEffect(() => {
+    if (!toSave || !legacy.data) return;
+    if (courses.some((x) => x.id === toSave)) setLogging(toSave);
+    setParams({}, { replace: true });
+  }, [toSave, legacy.data, courses, setParams]);
   useEffect(() => {
     if (!toOpen || !legacy.data) return;
     const c = courses.find((x) => x.id === toOpen);
@@ -135,7 +156,7 @@ export function Courses() {
   const open = (c: LegacyCourse) => {
     if (youtubeRef(c.url)) setWatching(c.id);
     else {
-      away.current = c.id;
+      leaveFor(c.id);
       actions.update(
         c.id,
         {
@@ -151,6 +172,7 @@ export function Courses() {
   const logged = byId(logging);
   const scheduled = byId(scheduling);
   const listed = byId(listing);
+  const elsewhere = byId(openElsewhere);
 
   return (
     <div className="page">
@@ -192,6 +214,21 @@ export function Courses() {
             <span className="chip numeric">{plural(pending, 'por ver', 'por ver')}</span>
           </div>
           <SearchBox label="Buscar en tus cursos" value={q} onChange={setQ} placeholder="Buscar por curso, tema, canal o lección…" count={shown.length} />
+          {elsewhere && statusOf(elsewhere) !== 'hecho' && (
+            <section className="course-open" aria-label="Curso abierto">
+              <p className="small">
+                Dejaste abierto <strong>«{courseName(elsewhere)}»</strong>
+                {courseResume(elsewhere) && ` (${courseResume(elsewhere)})`}
+              </p>
+              <button type="button" className="btn btn--sm" onClick={() => setLogging(elsewhere.id)}>
+                <Save size={16} aria-hidden="true" /> Guardar progreso
+              </button>
+              <button type="button" className="icon-btn" onClick={() => rememberOpen(null)} aria-label="Quitar este recordatorio">
+                <X size={18} aria-hidden="true" />
+              </button>
+            </section>
+          )}
+          <AlarmPrompt />
           {dups.length > 0 && <DuplicatesNote groups={dups} onOpen={setEditing} />}
           {groups.length === 0 ? (
             q.trim() ? null : (
@@ -224,10 +261,30 @@ export function Courses() {
         {editing && <CourseForm course={'id' in editing ? editing : null} topic={editing.topic} topics={topics} courses={courses} onDone={() => setEditing(null)} />}
       </Dialog>
       <Dialog open={!!watched} onClose={() => setWatching(null)} title={watched ? courseName(watched) : 'Curso'} wide>
-        {watched && <Watch course={watched} />}
+        {watched && (
+          <Watch
+            course={watched}
+            onAway={() => {
+              leaveFor(watched.id);
+              setWatching(null);
+            }}
+          />
+        )}
       </Dialog>
       <Dialog open={!!logged} onClose={() => setLogging(null)} title="¿Hasta dónde llegaste?">
-        {logged && <ProgressForm course={logged} onDone={() => setLogging(null)} />}
+        {logged && (
+          <ProgressForm
+            course={logged}
+            onLessons={() => {
+              setLogging(null);
+              setListing(logged.id);
+            }}
+            onDone={(saved) => {
+              if (saved && openElsewhere === logged.id) rememberOpen(null);
+              setLogging(null);
+            }}
+          />
+        )}
       </Dialog>
       <Dialog open={planning} onClose={() => setPlanning(false)} title="Crear horario" wide>
         {planning && <StudyPlanner courses={courses} onDone={() => setPlanning(false)} />}
@@ -474,9 +531,9 @@ function CourseRow({ course: c, next, onEdit, onStatus, onOpen, onLog, onSchedul
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => onLessons(c)} aria-label={`Unidades y lecciones de «${name}»${c.lessons?.length ? ` (${c.lessons.filter((l) => l.done).length} de ${c.lessons.length} vistas)` : ''}`}>
           <ListChecks size={16} aria-hidden="true" /> {c.lessons?.length ? `Unidades ${c.lessons.filter((l) => l.done).length}/${c.lessons.length}` : units.length ? `Unidades (${units.length})` : 'Unidades'}
         </button>
-        {!yt && !c.lessons?.length && (
-          <button type="button" className="icon-btn" onClick={() => onLog(c)} aria-label={`Anotar avance de «${name}»`}>
-            <Gauge size={18} aria-hidden="true" />
+        {status !== 'hecho' && (
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => onLog(c)} aria-label={`Guardar progreso de «${name}»`}>
+            <Gauge size={16} aria-hidden="true" /> Guardar progreso
           </button>
         )}
         <button type="button" className="icon-btn" onClick={() => onSchedule(c)} aria-label={`Agregar «${name}» al horario`}>
@@ -492,75 +549,102 @@ function CourseRow({ course: c, next, onEdit, onStatus, onOpen, onLog, onSchedul
 }
 
 /** El video de YouTube dentro de la app: empieza donde lo dejaste y guarda al pausar. */
-function Watch({ course: c }: { course: LegacyCourse }) {
+function Watch({ course, onAway }: { course: LegacyCourse; onAway: () => void }) {
   const update = useCourseUpdate();
+  // Si este navegador tiene un avance más nuevo que aún no llegó a la cuenta, se sigue desde ese.
+  const [draft] = useState(() => readDrafts().find((d) => d.course === course.id && !d.lesson));
+  const pending = draft ? draftPatch(course, draft) : null;
+  const c = pending ? { ...course, ...pending } : course;
   const ref = youtubeRef(c.url)!;
   // Si se guardó un video de la lista, se sigue en ese; si no, en el del enlace.
   const video = c.video || ref.video;
-  const start = c.position && (!c.video || c.video === video) && courseProgress(c) < 100 ? Math.max(0, c.position - 3) : ref.start;
+  const start = c.position && (!c.video || c.video === video) && courseProgress({ ...c, lessons: undefined }) < 100 ? Math.max(0, c.position - 3) : ref.start;
   const latest = useRef(c);
   latest.current = c;
-  const [saved, setSaved] = useState<string | null>(null);
   return (
-    <div className="stack">
-      <YouTubePlayer
-        video={video}
-        list={ref.list}
-        start={start}
-        title={courseName(c)}
-        onProgress={(s) => {
-          const patch = coursePlaybackPatch(latest.current, s);
-          update(latest.current, patch, { undo: false });
-          setSaved(courseResume({ ...latest.current, ...patch } as LegacyCourse));
-        }}
-      />
-      <p className="small muted" role="status">
-        {saved
-          ? `Guardado: ${saved}.`
-          : c.position
-            ? `${courseResume(c)}: sigue desde ahí. Se guarda cada vez que pausas.`
-            : 'Se guarda dónde lo pausas, para seguir después desde aquí o desde el teléfono.'}
-      </p>
-      <a className="btn btn--ghost btn--sm" href={c.url} target="_blank" rel="noopener noreferrer" style={{ alignSelf: 'flex-start' }}>
-        <ExternalLink size={16} aria-hidden="true" /> Abrir en YouTube
-      </a>
-    </div>
+    <CoursePlayer
+      video={video}
+      list={ref.list}
+      start={start}
+      title={courseName(c)}
+      url={c.url}
+      hint={c.position ? `Sigue desde ${formatClock(c.position)}. Se guarda solo al pausar o salir, y con el botón cuando quieras.` : 'Se guarda solo al pausar o salir, y con el botón cuando quieras. Después sigues desde aquí o desde el teléfono.'}
+      onDraft={(s) => writeDraft({ ...s, course: c.id, at: new Date().toISOString() })}
+      onSave={(s) => {
+        const patch = coursePlaybackPatch(latest.current, s);
+        update(latest.current, patch, { undo: false });
+        latest.current = { ...latest.current, ...patch };
+        return s.count > 1 ? `video ${s.index + 1} de ${s.count}, en ${formatClock(s.position)}` : `vas en ${formatClock(s.position)} de ${formatClock(s.duration)}`;
+      }}
+      onAway={onAway}
+    />
   );
 }
 
-/** Udemy, Coursera…: no dicen cuánto viste, así que lo anotas tú al volver. */
-function ProgressForm({ course: c, onDone }: { course: LegacyCourse; onDone: () => void }) {
+/** Lo que se ve en otra página no nos dice por dónde va: lo anotas tú al volver o cuando pares. */
+function ProgressForm({ course: c, onDone, onLessons }: { course: LegacyCourse; onDone: (saved: boolean) => void; onLessons: () => void }) {
   const update = useCourseUpdate();
-  const [spot, setSpot] = useState(c.spot ?? '');
+  const yt = !!youtubeRef(c.url);
+  const byLessons = !!c.lessons?.length;
+  const [spot, setSpot] = useState(c.spot || (yt && c.position ? formatClock(c.position) : ''));
   const [pct, setPct] = useState(courseProgress(c));
+  const [touched, setTouched] = useState(false);
+  // «12:30» en un curso de YouTube es el minuto: al abrirlo aquí empieza desde ahí.
+  const minute = yt ? parseClock(spot) : null;
+  const known = c.duration && !byLessons && !youtubeRef(c.url)?.list ? c.duration : 0;
+  const shownPct = minute !== null && known && !touched ? Math.min(100, Math.round((minute / known) * 100)) : pct;
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    const done = !byLessons && shownPct >= 100;
     update(c, {
-      spot: spot.trim(),
-      progress: pct,
+      spot: minute === null ? spot.trim() : '',
+      ...(minute === null ? {} : { position: minute }),
+      ...(byLessons ? {} : { progress: shownPct }),
       lastAt: new Date().toISOString(),
-      status: pct >= 100 ? 'hecho' : 'curso',
+      status: done ? 'hecho' : 'curso',
     });
-    onDone();
+    onDone(true);
   };
   return (
     <form className="stack" onSubmit={submit}>
       <p className="muted small">
-        «{courseName(c)}» se abre en {courseSource(c.url)?.label ?? 'otra página'}, que no le cuenta a Design Your Core cuánto viste. Anótalo aquí y lo verás la próxima vez.
+        {yt
+          ? `Si viste «${courseName(c)}» en YouTube, escribe el minuto en el que paraste. Si lo ves aquí dentro, se guarda solo.`
+          : `«${courseName(c)}» se abre en ${courseSource(c.url)?.label ?? 'otra página'}, que no le cuenta a Design Your Core cuánto viste. Anótalo aquí y lo verás la próxima vez.`}
       </p>
-      <TextField label="Dónde lo dejaste (opcional)" value={spot} onChange={(e) => setSpot(e.target.value)} maxLength={200} placeholder="Lección 12, módulo 3…" autoFocus />
-      <div className="field">
-        <label className="field__label" htmlFor="course-pct">
-          Avance: <span className="numeric">{pct} %</span>
-        </label>
-        <input id="course-pct" type="range" min={0} max={100} step={5} value={pct} onChange={(e) => setPct(Number(e.target.value))} />
-      </div>
+      <TextField label={yt ? 'Minuto o lección donde lo dejaste (opcional)' : 'Dónde lo dejaste (opcional)'} value={spot} onChange={(e) => setSpot(e.target.value)} maxLength={200} placeholder={yt ? '12:30' : 'Lección 12, módulo 3…'} autoFocus />
+      {byLessons ? (
+        <p className="small muted">
+          El porcentaje sale de tus lecciones: llevas {pct} %.{' '}
+          <button type="button" className="link-btn" onClick={onLessons}>
+            Marcar las que ya viste
+          </button>
+        </p>
+      ) : (
+        <div className="field">
+          <label className="field__label" htmlFor="course-pct">
+            Avance: <span className="numeric">{shownPct} %</span>
+          </label>
+          <input
+            id="course-pct"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={shownPct}
+            onChange={(e) => {
+              setTouched(true);
+              setPct(Number(e.target.value));
+            }}
+          />
+        </div>
+      )}
       <div className="form-actions">
-        <button type="button" className="btn btn--ghost" onClick={onDone}>
+        <button type="button" className="btn btn--ghost" onClick={() => onDone(false)}>
           Ahora no
         </button>
         <button type="submit" className="btn">
-          Guardar avance
+          <Save size={18} aria-hidden="true" /> Guardar progreso
         </button>
       </div>
     </form>
@@ -594,7 +678,7 @@ function ScheduleForm({ course: c, count, onDone }: { course: LegacyCourse; coun
   };
   return (
     <form className="stack" onSubmit={submit}>
-      <p className="muted small">Se añade a tu Horario los días que elijas. Desde ahí lo abres con un toque y, en el teléfono, te avisamos antes de empezar.</p>
+      <p className="muted small">Se añade a tu Horario los días que elijas. Desde ahí lo abres con un toque y te avisamos cuando vaya a empezar, si tienes los avisos activados.</p>
       <WeekdayPicker
         legend="Días"
         value={days}

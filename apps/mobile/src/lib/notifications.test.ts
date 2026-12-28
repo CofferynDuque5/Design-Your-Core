@@ -63,12 +63,17 @@ describe('avisos de las herramientas', () => {
     N.getPermissionsAsync.mockResolvedValue({ granted: true, canAskAgain: true } as never);
     const prefs = { ...DEFAULT_NOTIFY, enabled: true, meals: false, water: false, cheers: false };
     await expect(setToolNotifications(prefs)).resolves.toBe('on');
-    await expect(syncToolNotifications(data, prefs)).resolves.toBe(3);
+    await expect(syncToolNotifications(data, prefs)).resolves.toBe(6);
     const calls = N.scheduleNotificationAsync.mock.calls.map(([c]) => c as unknown as { identifier: string; trigger: Record<string, unknown>; content: { title: string; data: { url: string } } });
+    const byId = (id: string) => calls.find((c) => c.identifier === `dyc-tool-${id}`);
     // Lunes 7:50 → en Expo el lunes es 2; domingo 17:50 → 1.
-    expect(calls[0]).toMatchObject({ identifier: 'dyc-tool-class-k1', trigger: { type: 'weekly', weekday: 2, hour: 7, minute: 50, channelId: 'alarmas' }, content: { title: 'Física en 10 min' } });
-    expect(calls[1]).toMatchObject({ trigger: { weekday: 1, hour: 17, minute: 50 }, content: { title: 'Curso en 10 min: Inglés básico', data: { url: '/cursos?abrir=c1' } } });
-    expect(calls[2]).toMatchObject({ identifier: 'dyc-tool-rem-r1', trigger: { type: 'monthly', day: 14, hour: 14, minute: 0 } });
+    expect(byId('class-k1')).toMatchObject({ trigger: { type: 'weekly', weekday: 2, hour: 7, minute: 50, channelId: 'alarmas' }, content: { title: 'Física en 10 min' } });
+    expect(byId('class-k2')).toMatchObject({ trigger: { weekday: 1, hour: 17, minute: 50 }, content: { title: 'Curso en 10 min: Inglés básico', data: { url: '/cursos?abrir=c1' } } });
+    expect(byId('rem-r1')).toMatchObject({ trigger: { type: 'monthly', day: 14, hour: 14, minute: 0 } });
+    // También a la hora en punto y, si es un curso, al terminar (para guardar el progreso).
+    expect(byId('class-start-k1')).toMatchObject({ trigger: { weekday: 2, hour: 8, minute: 0 } });
+    expect(byId('class-start-k2')).toMatchObject({ trigger: { weekday: 1, hour: 18, minute: 0 } });
+    expect(byId('class-end-k2')).toMatchObject({ trigger: { weekday: 1, hour: 19, minute: 0 }, content: { data: { url: '/cursos?guardar=c1' } } });
 
     // Sin cambios no vuelve a programar; al apagarlos se quitan.
     N.scheduleNotificationAsync.mockClear();
