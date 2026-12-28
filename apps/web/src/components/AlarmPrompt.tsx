@@ -44,7 +44,7 @@ export function AlarmPrompt() {
   const blocked = on && allowed === 'denied';
   const ready = on && allowed === 'granted';
   return (
-    <section className="alarm-prompt" aria-label="Avisos en esta computadora">
+    <section className="alarm-prompt" aria-label="Avisos en este dispositivo">
       {ready ? <BellRing size={18} aria-hidden="true" /> : <BellOff size={18} aria-hidden="true" />}
       <p className="small">
         {ready ? (
@@ -59,7 +59,7 @@ export function AlarmPrompt() {
           </>
         ) : (
           <>
-            <strong>Recibe un aviso en esta computadora</strong> cuando vaya a empezar un curso de tu horario.
+            <strong>Recibe un aviso en este dispositivo</strong> cuando vaya a empezar un curso de tu horario.
           </>
         )}
       </p>
